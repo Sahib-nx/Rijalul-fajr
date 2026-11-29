@@ -1,0 +1,105 @@
+import React from "react";
+import type { Metadata } from "next";
+import { getActiveChapters } from "@/lib/data/public";
+import { JoinForm } from "@/components/public/JoinForm";
+import type { JoinRequestType } from "@/lib/types/database";
+import { ShieldCheck, Users, Sunrise } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Join the Initiative",
+  description:
+    "Apply for membership, volunteer interest, parent/guardian enquiries, or propose a new local chapter in Kashmir.",
+};
+
+const VALID_TYPES: JoinRequestType[] = [
+  "general_member",
+  "volunteer",
+  "parent_guardian",
+  "new_chapter",
+];
+
+export default async function JoinPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ type?: string; chapter?: string }>;
+}) {
+  const params = await searchParams;
+  const { chapters, isPreview } = await getActiveChapters();
+  const initialType = VALID_TYPES.includes(params.type as JoinRequestType)
+    ? (params.type as JoinRequestType)
+    : "general_member";
+
+  return (
+    <div className="py-12 sm:py-16">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div className="grid gap-10 lg:grid-cols-12">
+          <div className="lg:col-span-5 space-y-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#C6A66A]">
+              Participate
+            </p>
+            <h1 className="font-serif text-4xl font-semibold text-[#183D32]">
+              Join Rijāl al-Fajr Kashmir
+            </h1>
+            <p className="text-sm sm:text-base text-[#4D5E57] leading-relaxed">
+              Submit a short application to connect with a nearby chapter,
+              volunteer, enquire as a parent/guardian, or initiate a chapter at
+              your neighbourhood Masjid.
+            </p>
+
+            <div className="space-y-4 pt-2">
+              <div className="rounded-2xl border border-[#183D32]/10 bg-white p-5 flex gap-3.5">
+                <Sunrise className="h-5 w-5 shrink-0 text-[#C6A66A] mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#183D32]">
+                    Minimal Personal Information
+                  </h2>
+                  <p className="mt-1 text-xs text-[#4D5E57] leading-relaxed">
+                    We collect only what local coordinators need to respond
+                    respectfully. Nothing submitted here is published publicly.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#183D32]/10 bg-white p-5 flex gap-3.5">
+                <ShieldCheck className="h-5 w-5 shrink-0 text-[#183D32] mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#183D32]">
+                    Parent &amp; Guardian Oversight
+                  </h2>
+                  <p className="mt-1 text-xs text-[#4D5E57] leading-relaxed">
+                    Children and teenagers participate under parent or guardian
+                    guidance. Please use the Parent/Guardian enquiry option for
+                    under-18 participation.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#183D32]/10 bg-white p-5 flex gap-3.5">
+                <Users className="h-5 w-5 shrink-0 text-[#183D32] mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#183D32]">
+                    Establish a New Chapter
+                  </h2>
+                  <p className="mt-1 text-xs text-[#4D5E57] leading-relaxed">
+                    Every proposed chapter is reviewed by Valley administrators
+                    and connected with a verified local coordinator.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7">
+            <div className="rounded-3xl border border-[#183D32]/12 bg-white p-6 sm:p-9 shadow-xs">
+              <JoinForm
+                chapters={isPreview ? [] : chapters}
+                initialType={initialType}
+                initialChapterId={params.chapter ?? ""}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

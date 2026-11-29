@@ -1,0 +1,14 @@
+import { NextResponse } from "next/server";
+import { getPostComments } from "@/lib/data/community";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ postId: string }> }
+) {
+  const { postId } = await context.params;
+  if (!postId) {
+    return NextResponse.json({ comments: [] });
+  }
+  const comments = await getPostComments(postId);
+  return NextResponse.json({ comments });
+}

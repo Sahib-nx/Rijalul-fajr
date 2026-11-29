@@ -1,0 +1,460 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { hasSupabaseServiceRole } from "@/lib/supabase/env";
+import { requireActiveMember } from "@/lib/auth/session";
+import {
+  commentSchema,
+  createPostSchema,
+  reportSchema,
+} from "@/lib/validations/schemas";
+import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
+import { mediaService } from "@/lib/media/media-service";
+import type { PostCategory, PostImage } from "@/lib/types/database";
+
+export async function createPendingPostAction(input: {
+  chapterId: string;
+  content: string;
+  activityCategory?: PostCategory | null;
+  containsMinorImagery: boolean;
+  parentalConsentAttested: boolean;
+}): Promise<{ postId?: string; error?: string }> {
+  const session = await requireActiveMember("/community/create");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return { error: "Backend is not configured." };
+  }
+
+  const parsed = createPostSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Invalid post details.",
+    };
+  }
+
+  const { data, error } = await supabase
+    .from("posts")
+    .insert({
+      author_id: session.userId,
+      chapter_id: parsed.data.chapterId,
+      content: parsed.data.content,
+      activity_category: parsed.data.activityCategory ?? null,
+      contains_minor_imagery: parsed.data.containsMinorImagery,
+      parental_consent_attested: parsed.data.parentalConsentAttested,
+      status: "pending",
+    })
+    .select("id")
+    .single();
+
+  if (error || !data) {
+    return {
+      error: error?.message ?? "Could not submit your post for moderation.",
+    };
+  }
+
+  revalidatePath("/profile");
+  return { postId: data.id as string };
+}
+
+export async function rollbackFailedPostAction(postId: string): Promise<void> {
+  const session = await requireActiveMember("/community/create");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return;
+
+  const { data: post } = await supabase
+    .from("posts")
+    .select("id, author_id, status, images:post_images(*)")
+    .eq("id", postId)
+    .single();
+
+  if (!post || post.author_id !== session.userId || post.status !== "pending") {
+    return;
+  }
+
+  const images = (post.images ?? []) as PostImage[];
+  if (hasSupabaseServiceRole()) {
+    for (const img of images) {
+      await mediaService.deletePair(
+        img.storage_bucket,
+        img.storage_path,
+        img.thumbnail_path
+      );
+    }
+  }
+
+  await supabase.from("posts").delete().eq("id", postId);
+}
+
+export async function editOwnPendingPostAction(
+  postId: string,
+  content: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/profile");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const trimmed = content.trim();
+  if (trimmed.length < 5 || trimmed.length > 2500) {
+    return {
+      error: "Post content must be between 5 and 2500 characters.",
+    };
+  }
+
+  const { data: post } = await supabase
+    .from("posts")
+    .select("id, author_id, status")
+    .eq("id", postId)
+    .single();
+
+  if (!post || post.author_id !== session.userId) {
+    return { error: "Not authorized to edit this post." };
+  }
+  if (post.status !== "pending") {
+    return { error: "Only pending posts may be edited before moderation." };
+  }
+
+  const { error } = await supabase
+    .from("posts")
+    .update({ content: trimmed })
+    .eq("id", postId)
+    .eq("author_id", session.userId)
+    .eq("status", "pending");
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/profile");
+  return {};
+}
+
+export async function deleteOwnPostAction(
+  postId: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/profile");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const { data: post } = await supabase
+    .from("posts")
+    .select("id, author_id, images:post_images(*)")
+    .eq("id", postId)
+    .single();
+
+  if (!post || post.author_id !== session.userId) {
+    return { error: "Not authorized to delete this post." };
+  }
+
+  const images = (post.images ?? []) as PostImage[];
+  for (const img of images) {
+    if (img.storage_bucket === "community-media-pending") {
+      await supabase.storage
+        .from("community-media-pending")
+        .remove([img.storage_path, img.thumbnail_path]);
+    } else if (hasSupabaseServiceRole()) {
+      await mediaService.deletePair(
+        img.storage_bucket,
+        img.storage_path,
+        img.thumbnail_path
+      );
+    }
+  }
+
+  const { error } = await supabase
+    .from("posts")
+    .delete()
+    .eq("id", postId)
+    .eq("author_id", session.userId);
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/profile");
+  revalidatePath("/community");
+  return {};
+}
+
+export async function toggleReactionAction(
+  postId: string
+): Promise<{ reacted?: boolean; error?: string }> {
+  const session = await requireActiveMember("/community");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const { data: existing } = await supabase
+    .from("reactions")
+    .select("id")
+    .eq("post_id", postId)
+    .eq("profile_id", session.userId)
+    .maybeSingle();
+
+  if (existing) {
+    await supabase.from("reactions").delete().eq("id", existing.id);
+    revalidatePath("/community");
+    return { reacted: false };
+  }
+
+  const { error } = await supabase.from("reactions").insert({
+    post_id: postId,
+    profile_id: session.userId,
+  });
+
+  if (error) {
+    return { error: "Unable to record appreciation right now." };
+  }
+
+  revalidatePath("/community");
+  return { reacted: true };
+}
+
+export async function addCommentAction(
+  postId: string,
+  content: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/community");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const parsed = commentSchema.safeParse({ postId, content });
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Invalid comment." };
+  }
+
+  const { error } = await supabase.from("comments").insert({
+    post_id: parsed.data.postId,
+    author_id: session.userId,
+    content: parsed.data.content,
+    status: "approved",
+  });
+
+  if (error) {
+    return { error: "Unable to post comment right now." };
+  }
+
+  // Notify post author when someone else comments
+  if (hasSupabaseServiceRole()) {
+    const admin = createSupabaseAdminClient();
+    const { data: post } = await admin
+      .from("posts")
+      .select("author_id")
+      .eq("id", parsed.data.postId)
+      .single();
+
+    if (post && post.author_id !== session.userId) {
+      await admin.from("notifications").insert({
+        recipient_id: post.author_id,
+        type: "new_comment",
+        title: "New comment on your community reflection",
+        body: `${session.profile.display_name} commented on your post.`,
+        link_url: "/community",
+      });
+    }
+  }
+
+  revalidatePath("/community");
+  return {};
+}
+
+export async function editCommentAction(
+  commentId: string,
+  content: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/community");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const trimmed = content.trim();
+  if (trimmed.length < 1 || trimmed.length > 1000) {
+    return { error: "Comment must be between 1 and 1000 characters." };
+  }
+
+  const { data: comment } = await supabase
+    .from("comments")
+    .select("id, author_id")
+    .eq("id", commentId)
+    .single();
+
+  if (!comment || comment.author_id !== session.userId) {
+    return { error: "Not authorized to edit this comment." };
+  }
+
+  const { error } = await supabase
+    .from("comments")
+    .update({ content: trimmed })
+    .eq("id", commentId)
+    .eq("author_id", session.userId);
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/community");
+  return {};
+}
+
+export async function deleteCommentAction(
+  commentId: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/community");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const isMod = ["moderator", "super_admin"].includes(session.profile.role);
+
+  const { data: comment } = await supabase
+    .from("comments")
+    .select("id, author_id")
+    .eq("id", commentId)
+    .single();
+
+  if (!comment) return { error: "Comment not found." };
+  if (comment.author_id !== session.userId && !isMod) {
+    return { error: "Not authorized to remove this comment." };
+  }
+
+  const { error } = await supabase
+    .from("comments")
+    .delete()
+    .eq("id", commentId);
+
+  if (error) return { error: "Could not delete comment." };
+
+  revalidatePath("/community");
+  return {};
+}
+
+export async function submitReportAction(input: {
+  targetType: "post" | "comment";
+  targetId: string;
+  reasonCategory: string;
+  details?: string;
+}): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/community");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const parsed = reportSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Invalid report submission.",
+    };
+  }
+
+  const { error } = await supabase.from("reports").insert({
+    reporter_id: session.userId,
+    target_type: parsed.data.targetType,
+    post_id: parsed.data.targetType === "post" ? parsed.data.targetId : null,
+    comment_id:
+      parsed.data.targetType === "comment" ? parsed.data.targetId : null,
+    reason_category: parsed.data.reasonCategory,
+    details: parsed.data.details || null,
+  });
+
+  if (error) {
+    return { error: "Could not submit report. Please try again." };
+  }
+
+  return {};
+}
+
+export async function toggleChapterMembershipAction(
+  chapterId: string
+): Promise<{ joined?: boolean; error?: string }> {
+  const session = await requireActiveMember("/settings");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const { data: existing } = await supabase
+    .from("chapter_members")
+    .select("id")
+    .eq("chapter_id", chapterId)
+    .eq("profile_id", session.userId)
+    .maybeSingle();
+
+  if (existing) {
+    await supabase.from("chapter_members").delete().eq("id", existing.id);
+    revalidatePath("/community");
+    revalidatePath("/settings");
+    return { joined: false };
+  }
+
+  const { error } = await supabase.from("chapter_members").insert({
+    chapter_id: chapterId,
+    profile_id: session.userId,
+  });
+
+  if (error) return { error: "Unable to join chapter." };
+
+  revalidatePath("/community");
+  revalidatePath("/settings");
+  return { joined: true };
+}
+
+export async function updateProfileSettingsAction(
+  _prev: { error?: string; success?: string },
+  formData: FormData
+): Promise<{ error?: string; success?: string }> {
+  const session = await requireActiveMember("/settings");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const displayName = formData.get("displayName")?.toString().trim() ?? "";
+  const district = formData.get("district")?.toString().trim() ?? "";
+  const area = formData.get("area")?.toString().trim() ?? "";
+  const bio = formData.get("bio")?.toString().trim() ?? "";
+
+  if (displayName.length < 2 || displayName.length > 60) {
+    return { error: "Display name must be between 2 and 60 characters." };
+  }
+  if (
+    district &&
+    !KASHMIR_DISTRICTS.includes(district as (typeof KASHMIR_DISTRICTS)[number])
+  ) {
+    return { error: "Please select a valid Kashmir district." };
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      display_name: displayName,
+      district: district || null,
+      area: area || null,
+      bio: bio.slice(0, 400) || null,
+    })
+    .eq("id", session.userId);
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  revalidatePath("/profile");
+  revalidatePath("/settings");
+  return { success: "Your profile settings have been updated." };
+}
+
+export async function markNotificationReadAction(
+  notificationId: string
+): Promise<void> {
+  const session = await requireActiveMember("/notifications");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return;
+
+  await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("id", notificationId)
+    .eq("recipient_id", session.userId);
+
+  revalidatePath("/notifications");
+}
+
+export async function markAllNotificationsReadAction(): Promise<void> {
+  const session = await requireActiveMember("/notifications");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return;
+
+  await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("recipient_id", session.userId)
+    .eq("is_read", false);
+
+  revalidatePath("/notifications");
+}

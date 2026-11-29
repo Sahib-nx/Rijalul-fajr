@@ -1,0 +1,1475 @@
+﻿-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Initial Relational Schema (Idempotent)
+-- Migration: 0001_initial_schema.sql
+-- =============================================================================
+
+create extension if not exists pgcrypto;
+
+-- -----------------------------------------------------------------------------
+-- Enums (Safe to re-run)
+-- -----------------------------------------------------------------------------
+do $$ begin
+  create type public.user_role as enum (
+    'visitor',
+    'member',
+    'chapter_coordinator',
+    'moderator',
+    'super_admin'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.account_status as enum (
+    'pending',
+    'active',
+    'suspended'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.moderation_status as enum (
+    'pending',
+    'approved',
+    'rejected',
+    'removed'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.chapter_status as enum (
+    'pending',
+    'active',
+    'inactive'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.event_status as enum (
+    'draft',
+    'published',
+    'cancelled'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.resource_type as enum (
+    'article',
+    'guide',
+    'islamic_resource',
+    'external_link'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.join_request_type as enum (
+    'general_member',
+    'volunteer',
+    'parent_guardian',
+    'new_chapter'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.join_request_status as enum (
+    'pending',
+    'approved',
+    'rejected'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.report_target_type as enum (
+    'post',
+    'comment'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.report_status as enum (
+    'open',
+    'under_review',
+    'resolved',
+    'dismissed'
+  );
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  create type public.notification_type as enum (
+    'post_approved',
+    'post_rejected',
+    'new_comment',
+    'chapter_announcement',
+    'event_update',
+    'system'
+  );
+exception when duplicate_object then null;
+end $$;
+
+-- -----------------------------------------------------------------------------
+-- Timestamp helper trigger
+-- -----------------------------------------------------------------------------
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = timezone('utc', now());
+  return new;
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- 1. Profiles (Safeguarding-first: no private phone/email stored publicly)
+-- -----------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  display_name text not null check (char_length(trim(display_name)) between 2 and 60),
+  avatar_url text,
+  bio text check (bio is null or char_length(bio) <= 400),
+  district text,
+  area text,
+  role public.user_role not null default 'member',
+  status public.account_status not null default 'active',
+  is_minor_managed boolean not null default false,
+  guardian_name text,
+  guardian_consent_confirmed boolean not null default false,
+  storage_bytes_used bigint not null default 0 check (storage_bytes_used >= 0),
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now()),
+  constraint minor_managed_requires_guardian_consent check (
+    is_minor_managed = false or (guardian_consent_confirmed = true and guardian_name is not null and char_length(trim(guardian_name)) >= 2)
+  )
+);
+
+create index if not exists idx_profiles_role on public.profiles(role);
+create index if not exists idx_profiles_status on public.profiles(status);
+create index if not exists idx_profiles_district on public.profiles(district);
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 2. Chapters
+-- -----------------------------------------------------------------------------
+create table if not exists public.chapters (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique not null check (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'),
+  name text not null check (char_length(trim(name)) between 3 and 100),
+  district text not null,
+  area text not null,
+  description text not null,
+  approved_contact text,
+  coordinator_id uuid references public.profiles(id) on delete set null,
+  status public.chapter_status not null default 'pending',
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_chapters_status_district on public.chapters(status, district);
+create index if not exists idx_chapters_coordinator on public.chapters(coordinator_id);
+
+drop trigger if exists trg_chapters_updated_at on public.chapters;
+create trigger trg_chapters_updated_at
+  before update on public.chapters
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 3. Chapter Members
+-- -----------------------------------------------------------------------------
+create table if not exists public.chapter_members (
+  id uuid primary key default gen_random_uuid(),
+  chapter_id uuid not null references public.chapters(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  is_primary boolean not null default true,
+  joined_at timestamptz not null default timezone('utc', now()),
+  unique (chapter_id, profile_id)
+);
+
+create index if not exists idx_chapter_members_profile on public.chapter_members(profile_id);
+create index if not exists idx_chapter_members_chapter on public.chapter_members(chapter_id);
+
+-- -----------------------------------------------------------------------------
+-- 4. Posts (Always start as 'pending' moderation)
+-- -----------------------------------------------------------------------------
+create table if not exists public.posts (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  chapter_id uuid not null references public.chapters(id) on delete restrict,
+  content text not null check (char_length(trim(content)) between 5 and 2500),
+  status public.moderation_status not null default 'pending',
+  contains_minor_imagery boolean not null default false,
+  parental_consent_attested boolean not null default false,
+  moderation_reason text,
+  moderated_by uuid references public.profiles(id) on delete set null,
+  moderated_at timestamptz,
+  published_at timestamptz,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now()),
+  constraint minor_imagery_requires_consent check (
+    contains_minor_imagery = false or parental_consent_attested = true
+  )
+);
+
+create index if not exists idx_posts_feed_approved on public.posts(status, published_at desc) where status = 'approved';
+create index if not exists idx_posts_chapter_status on public.posts(chapter_id, status, published_at desc);
+create index if not exists idx_posts_author on public.posts(author_id, created_at desc);
+
+drop trigger if exists trg_posts_updated_at on public.posts;
+create trigger trg_posts_updated_at
+  before update on public.posts
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 5. Post Images (Max 4 images per post enforced in app + trigger, <= 5 MB)
+-- -----------------------------------------------------------------------------
+create table if not exists public.post_images (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  uploader_id uuid not null references public.profiles(id) on delete cascade,
+  storage_bucket text not null check (storage_bucket in ('community-media-pending', 'community-media-public')),
+  storage_path text not null,
+  thumbnail_path text not null,
+  mime_type text not null check (mime_type in ('image/webp', 'image/jpeg', 'image/png')),
+  file_size_bytes integer not null check (file_size_bytes > 0 and file_size_bytes <= 5242880),
+  width integer,
+  height integer,
+  sha256_hash text not null,
+  display_order smallint not null default 0 check (display_order between 0 and 3),
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_post_images_post on public.post_images(post_id, display_order);
+create index if not exists idx_post_images_hash_uploader on public.post_images(uploader_id, sha256_hash);
+
+create or replace function public.enforce_max_post_images()
+returns trigger
+language plpgsql
+as $$
+declare
+  img_count integer;
+begin
+  select count(*) into img_count from public.post_images where post_id = new.post_id;
+  if img_count >= 4 then
+    raise exception 'A post may contain at most 4 photographs.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_max_post_images on public.post_images;
+create trigger trg_enforce_max_post_images
+  before insert on public.post_images
+  for each row execute function public.enforce_max_post_images();
+
+-- -----------------------------------------------------------------------------
+-- 6. Comments
+-- -----------------------------------------------------------------------------
+create table if not exists public.comments (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  content text not null check (char_length(trim(content)) between 1 and 1000),
+  status public.moderation_status not null default 'approved',
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_comments_post_status on public.comments(post_id, status, created_at asc);
+
+drop trigger if exists trg_comments_updated_at on public.comments;
+create trigger trg_comments_updated_at
+  before update on public.comments
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 7. Appreciation Reactions
+-- -----------------------------------------------------------------------------
+create table if not exists public.reactions (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts(id) on delete cascade,
+  profile_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default timezone('utc', now()),
+  unique (post_id, profile_id)
+);
+
+create index if not exists idx_reactions_post on public.reactions(post_id);
+
+-- -----------------------------------------------------------------------------
+-- 8. Events
+-- -----------------------------------------------------------------------------
+create table if not exists public.events (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique not null check (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'),
+  chapter_id uuid references public.chapters(id) on delete set null,
+  title text not null check (char_length(trim(title)) between 3 and 140),
+  summary text not null,
+  description text not null,
+  starts_at timestamptz not null,
+  ends_at timestamptz,
+  location_summary text not null,
+  registration_required boolean not null default false,
+  max_capacity integer check (max_capacity is null or max_capacity > 0),
+  status public.event_status not null default 'draft',
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_events_status_starts on public.events(status, starts_at asc);
+create index if not exists idx_events_chapter on public.events(chapter_id);
+
+drop trigger if exists trg_events_updated_at on public.events;
+create trigger trg_events_updated_at
+  before update on public.events
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 9. Event Registrations (Private â€” never exposed publicly)
+-- -----------------------------------------------------------------------------
+create table if not exists public.event_registrations (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null references public.events(id) on delete cascade,
+  profile_id uuid references public.profiles(id) on delete set null,
+  registrant_name text not null check (char_length(trim(registrant_name)) between 2 and 100),
+  registrant_email text not null,
+  participant_type text not null default 'adult' check (participant_type in ('adult', 'parent_for_minor')),
+  guardian_confirmed boolean not null default false,
+  notes text,
+  created_at timestamptz not null default timezone('utc', now()),
+  constraint parent_registration_requires_confirmation check (
+    participant_type <> 'parent_for_minor' or guardian_confirmed = true
+  )
+);
+
+create index if not exists idx_event_registrations_event on public.event_registrations(event_id, created_at desc);
+
+-- -----------------------------------------------------------------------------
+-- 10. Beneficial Resources
+-- -----------------------------------------------------------------------------
+create table if not exists public.resources (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique not null check (slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'),
+  title text not null check (char_length(trim(title)) between 3 and 160),
+  summary text not null,
+  content text,
+  resource_type public.resource_type not null,
+  external_url text,
+  source_attribution text,
+  is_published boolean not null default false,
+  published_at timestamptz,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_resources_published on public.resources(is_published, published_at desc);
+
+drop trigger if exists trg_resources_updated_at on public.resources;
+create trigger trg_resources_updated_at
+  before update on public.resources
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 11. Notifications
+-- -----------------------------------------------------------------------------
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  type public.notification_type not null,
+  title text not null,
+  body text not null,
+  link_url text,
+  is_read boolean not null default false,
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_notifications_recipient on public.notifications(recipient_id, is_read, created_at desc);
+
+-- -----------------------------------------------------------------------------
+-- 12. Reports
+-- -----------------------------------------------------------------------------
+create table if not exists public.reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null references public.profiles(id) on delete cascade,
+  target_type public.report_target_type not null,
+  post_id uuid references public.posts(id) on delete cascade,
+  comment_id uuid references public.comments(id) on delete cascade,
+  reason_category text not null,
+  details text,
+  status public.report_status not null default 'open',
+  resolved_by uuid references public.profiles(id) on delete set null,
+  resolution_note text,
+  resolved_at timestamptz,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now()),
+  constraint report_target_check check (
+    (target_type = 'post' and post_id is not null and comment_id is null) or
+    (target_type = 'comment' and comment_id is not null and post_id is null)
+  )
+);
+
+create index if not exists idx_reports_status on public.reports(status, created_at desc);
+
+drop trigger if exists trg_reports_updated_at on public.reports;
+create trigger trg_reports_updated_at
+  before update on public.reports
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 13. Moderation Logs (Immutable Audit Trail)
+-- -----------------------------------------------------------------------------
+create table if not exists public.moderation_logs (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid not null references public.profiles(id) on delete restrict,
+  action text not null,
+  target_table text not null,
+  target_id uuid not null,
+  reason text,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_moderation_logs_created on public.moderation_logs(created_at desc);
+create index if not exists idx_moderation_logs_target on public.moderation_logs(target_table, target_id);
+
+-- -----------------------------------------------------------------------------
+-- 14. Join & New Chapter Requests
+-- -----------------------------------------------------------------------------
+create table if not exists public.join_requests (
+  id uuid primary key default gen_random_uuid(),
+  request_type public.join_request_type not null,
+  applicant_name text not null check (char_length(trim(applicant_name)) between 2 and 100),
+  email text not null,
+  phone text,
+  district text not null,
+  area text not null,
+  chapter_id uuid references public.chapters(id) on delete set null,
+  proposed_chapter_name text,
+  guardian_relationship text,
+  guardian_consent boolean not null default false,
+  notes text,
+  status public.join_request_status not null default 'pending',
+  reviewed_by uuid references public.profiles(id) on delete set null,
+  review_note text,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_join_requests_status on public.join_requests(status, created_at desc);
+
+drop trigger if exists trg_join_requests_updated_at on public.join_requests;
+create trigger trg_join_requests_updated_at
+  before update on public.join_requests
+  for each row execute function public.set_updated_at();
+
+-- -----------------------------------------------------------------------------
+-- 15. Contact Messages
+-- -----------------------------------------------------------------------------
+create table if not exists public.contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_name text not null check (char_length(trim(sender_name)) between 2 and 100),
+  email text not null,
+  district text,
+  subject text not null check (char_length(trim(subject)) between 2 and 140),
+  message text not null check (char_length(trim(message)) between 5 and 3000),
+  is_resolved boolean not null default false,
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+-- -----------------------------------------------------------------------------
+-- Auth User Signup Trigger: ALWAYS defaults role to 'member'
+-- -----------------------------------------------------------------------------
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  safe_name text;
+  minor_flag boolean;
+  g_name text;
+  g_consent boolean;
+begin
+  safe_name := coalesce(nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''), 'Community Member');
+  minor_flag := coalesce((new.raw_user_meta_data ->> 'is_minor_managed')::boolean, false);
+  g_name := nullif(trim(new.raw_user_meta_data ->> 'guardian_name'), '');
+  g_consent := coalesce((new.raw_user_meta_data ->> 'guardian_consent_confirmed')::boolean, false);
+
+  if minor_flag and (not g_consent or g_name is null) then
+    minor_flag := false;
+    g_name := null;
+    g_consent := false;
+  end if;
+
+  insert into public.profiles (
+    id,
+    display_name,
+    district,
+    role,
+    status,
+    is_minor_managed,
+    guardian_name,
+    guardian_consent_confirmed
+  ) values (
+    new.id,
+    left(safe_name, 60),
+    nullif(trim(new.raw_user_meta_data ->> 'district'), ''),
+    'member',
+    'active',
+    minor_flag,
+    g_name,
+    g_consent
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- -----------------------------------------------------------------------------
+-- Prevent non-super_admin users from modifying role, status, or storage_bytes_used
+-- -----------------------------------------------------------------------------
+create or replace function public.guard_profile_privileged_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_role public.user_role;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+
+  select role into caller_role from public.profiles where id = auth.uid();
+
+  if caller_role is distinct from 'super_admin' then
+    if new.role is distinct from old.role then
+      raise exception 'Only a Super Admin may modify account roles.';
+    end if;
+    if new.status is distinct from old.status then
+      raise exception 'Only a Super Admin may modify account status.';
+    end if;
+    if new.storage_bytes_used is distinct from old.storage_bytes_used then
+      raise exception 'Storage usage is managed by the system.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_profile_privileged_columns on public.profiles;
+create trigger trg_guard_profile_privileged_columns
+  before update on public.profiles
+  for each row execute function public.guard_profile_privileged_columns();
+-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Row Level Security Policies & Safeguarding Views
+-- Migration: 0002_rls_policies.sql (Idempotent)
+-- =============================================================================
+
+create or replace function public.current_user_role()
+returns public.user_role
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
+create or replace function public.is_active_member()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and status = 'active'
+      and role in ('member', 'chapter_coordinator', 'moderator', 'super_admin')
+  );
+$$;
+
+create or replace function public.is_moderator_or_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and status = 'active'
+      and role in ('moderator', 'super_admin')
+  );
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid()
+      and status = 'active'
+      and role = 'super_admin'
+  );
+$$;
+
+create or replace function public.is_chapter_coordinator(target_chapter_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.chapters c
+    join public.profiles p on p.id = auth.uid()
+    where c.id = target_chapter_id
+      and c.coordinator_id = auth.uid()
+      and p.status = 'active'
+      and p.role in ('chapter_coordinator', 'moderator', 'super_admin')
+  );
+$$;
+
+-- Safe public view exposing only non-identifying display attributes
+create or replace view public.public_profiles
+with (security_invoker = false)
+as
+select
+  id,
+  case
+    when is_minor_managed then left(display_name, 1) || '. (Youth Member)'
+    else display_name
+  end as safe_display_name,
+  avatar_url,
+  district,
+  role,
+  is_minor_managed
+from public.profiles
+where status = 'active';
+
+-- Schema & table-level privileges (row access remains strictly governed by RLS)
+grant usage on schema public to anon, authenticated, service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on public.public_profiles, public.chapters, public.posts, public.post_images, public.comments, public.reactions, public.events, public.resources to anon;
+grant insert on public.join_requests, public.contact_messages, public.event_registrations to anon;
+
+-- -----------------------------------------------------------------------------
+-- Enable RLS on all tables
+-- -----------------------------------------------------------------------------
+alter table public.profiles enable row level security;
+alter table public.chapters enable row level security;
+alter table public.chapter_members enable row level security;
+alter table public.posts enable row level security;
+alter table public.post_images enable row level security;
+alter table public.comments enable row level security;
+alter table public.reactions enable row level security;
+alter table public.events enable row level security;
+alter table public.event_registrations enable row level security;
+alter table public.resources enable row level security;
+alter table public.notifications enable row level security;
+alter table public.reports enable row level security;
+alter table public.moderation_logs enable row level security;
+alter table public.join_requests enable row level security;
+alter table public.contact_messages enable row level security;
+
+-- -----------------------------------------------------------------------------
+-- 1. Profiles
+-- -----------------------------------------------------------------------------
+drop policy if exists "Users can view their own full profile" on public.profiles;
+create policy "Users can view their own full profile"
+  on public.profiles for select
+  using (auth.uid() = id or public.is_moderator_or_admin());
+
+drop policy if exists "Users can update their own non-privileged profile fields" on public.profiles;
+create policy "Users can update their own non-privileged profile fields"
+  on public.profiles for update
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+drop policy if exists "Super admins can update any profile" on public.profiles;
+create policy "Super admins can update any profile"
+  on public.profiles for update
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+-- -----------------------------------------------------------------------------
+-- 2. Chapters
+-- -----------------------------------------------------------------------------
+drop policy if exists "Anyone can view active chapters" on public.chapters;
+create policy "Anyone can view active chapters"
+  on public.chapters for select
+  using (
+    status = 'active'
+    or coordinator_id = auth.uid()
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Super admins can create chapters" on public.chapters;
+create policy "Super admins can create chapters"
+  on public.chapters for insert
+  with check (public.is_super_admin());
+
+drop policy if exists "Super admins or assigned coordinators can update chapters" on public.chapters;
+create policy "Super admins or assigned coordinators can update chapters"
+  on public.chapters for update
+  using (
+    public.is_super_admin()
+    or (coordinator_id = auth.uid() and public.is_active_member())
+  )
+  with check (
+    public.is_super_admin()
+    or (coordinator_id = auth.uid() and public.is_active_member())
+  );
+
+-- -----------------------------------------------------------------------------
+-- 3. Chapter Members
+-- -----------------------------------------------------------------------------
+drop policy if exists "Members can view their own chapter memberships" on public.chapter_members;
+create policy "Members can view their own chapter memberships"
+  on public.chapter_members for select
+  using (
+    profile_id = auth.uid()
+    or public.is_chapter_coordinator(chapter_id)
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Active members can join active chapters" on public.chapter_members;
+create policy "Active members can join active chapters"
+  on public.chapter_members for insert
+  with check (
+    (
+      profile_id = auth.uid()
+      and public.is_active_member()
+      and exists (
+        select 1 from public.chapters c where c.id = chapter_id and c.status = 'active'
+      )
+    )
+    or public.is_chapter_coordinator(chapter_id)
+    or public.is_super_admin()
+  );
+
+drop policy if exists "Members can leave their chapters" on public.chapter_members;
+create policy "Members can leave their chapters"
+  on public.chapter_members for delete
+  using (
+    profile_id = auth.uid()
+    or public.is_chapter_coordinator(chapter_id)
+    or public.is_super_admin()
+  );
+
+-- -----------------------------------------------------------------------------
+-- 4. Posts
+-- -----------------------------------------------------------------------------
+drop policy if exists "Visitors and members see approved posts; authors and moderators see theirs" on public.posts;
+create policy "Visitors and members see approved posts; authors and moderators see theirs"
+  on public.posts for select
+  using (
+    status = 'approved'
+    or author_id = auth.uid()
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Active members can create pending posts only" on public.posts;
+create policy "Active members can create pending posts only"
+  on public.posts for insert
+  with check (
+    author_id = auth.uid()
+    and public.is_active_member()
+    and status = 'pending'
+    and moderated_by is null
+    and moderated_at is null
+    and published_at is null
+    and exists (
+      select 1 from public.chapters c where c.id = chapter_id and c.status = 'active'
+    )
+  );
+
+drop policy if exists "Authors can delete their own posts" on public.posts;
+create policy "Authors can delete their own posts"
+  on public.posts for delete
+  using (author_id = auth.uid() or public.is_moderator_or_admin());
+
+drop policy if exists "Moderators and admins can moderate posts" on public.posts;
+create policy "Moderators and admins can moderate posts"
+  on public.posts for update
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 5. Post Images
+-- -----------------------------------------------------------------------------
+drop policy if exists "Images visible only when parent post is visible" on public.post_images;
+create policy "Images visible only when parent post is visible"
+  on public.post_images for select
+  using (
+    exists (
+      select 1 from public.posts p
+      where p.id = post_id
+        and (p.status = 'approved' or p.author_id = auth.uid() or public.is_moderator_or_admin())
+    )
+  );
+
+drop policy if exists "Active members can attach pending images to their own pending posts" on public.post_images;
+create policy "Active members can attach pending images to their own pending posts"
+  on public.post_images for insert
+  with check (
+    uploader_id = auth.uid()
+    and public.is_active_member()
+    and storage_bucket = 'community-media-pending'
+    and exists (
+      select 1 from public.posts p
+      where p.id = post_id and p.author_id = auth.uid() and p.status = 'pending'
+    )
+  );
+
+drop policy if exists "Moderators can update post_images on promotion" on public.post_images;
+create policy "Moderators can update post_images on promotion"
+  on public.post_images for update
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+
+drop policy if exists "Uploaders or moderators can delete post_images" on public.post_images;
+create policy "Uploaders or moderators can delete post_images"
+  on public.post_images for delete
+  using (uploader_id = auth.uid() or public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 6. Comments
+-- -----------------------------------------------------------------------------
+drop policy if exists "Approved comments on approved posts are readable" on public.comments;
+create policy "Approved comments on approved posts are readable"
+  on public.comments for select
+  using (
+    (
+      status = 'approved'
+      and exists (select 1 from public.posts p where p.id = post_id and p.status = 'approved')
+    )
+    or author_id = auth.uid()
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Active members can comment on approved posts" on public.comments;
+create policy "Active members can comment on approved posts"
+  on public.comments for insert
+  with check (
+    author_id = auth.uid()
+    and public.is_active_member()
+    and status = 'approved'
+    and exists (select 1 from public.posts p where p.id = post_id and p.status = 'approved')
+  );
+
+drop policy if exists "Authors can update or delete own comments; moderators can moderate" on public.comments;
+create policy "Authors can update or delete own comments; moderators can moderate"
+  on public.comments for update
+  using (author_id = auth.uid() or public.is_moderator_or_admin())
+  with check (author_id = auth.uid() or public.is_moderator_or_admin());
+
+drop policy if exists "Authors or moderators can delete comments" on public.comments;
+create policy "Authors or moderators can delete comments"
+  on public.comments for delete
+  using (author_id = auth.uid() or public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 7. Reactions
+-- -----------------------------------------------------------------------------
+drop policy if exists "Reactions on approved posts are visible" on public.reactions;
+create policy "Reactions on approved posts are visible"
+  on public.reactions for select
+  using (
+    exists (select 1 from public.posts p where p.id = post_id and p.status = 'approved')
+  );
+
+drop policy if exists "Active members can react to approved posts" on public.reactions;
+create policy "Active members can react to approved posts"
+  on public.reactions for insert
+  with check (
+    profile_id = auth.uid()
+    and public.is_active_member()
+    and exists (select 1 from public.posts p where p.id = post_id and p.status = 'approved')
+  );
+
+drop policy if exists "Members can remove their own reactions" on public.reactions;
+create policy "Members can remove their own reactions"
+  on public.reactions for delete
+  using (profile_id = auth.uid());
+
+-- -----------------------------------------------------------------------------
+-- 8. Events
+-- -----------------------------------------------------------------------------
+drop policy if exists "Published events are public; coordinators and admins see drafts" on public.events;
+create policy "Published events are public; coordinators and admins see drafts"
+  on public.events for select
+  using (
+    status = 'published'
+    or (chapter_id is not null and public.is_chapter_coordinator(chapter_id))
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Coordinators for their chapter or admins can create events" on public.events;
+create policy "Coordinators for their chapter or admins can create events"
+  on public.events for insert
+  with check (
+    public.is_super_admin()
+    or public.is_moderator_or_admin()
+    or (chapter_id is not null and public.is_chapter_coordinator(chapter_id))
+  );
+
+drop policy if exists "Coordinators for their chapter or admins can update events" on public.events;
+create policy "Coordinators for their chapter or admins can update events"
+  on public.events for update
+  using (
+    public.is_super_admin()
+    or public.is_moderator_or_admin()
+    or (chapter_id is not null and public.is_chapter_coordinator(chapter_id))
+  )
+  with check (
+    public.is_super_admin()
+    or public.is_moderator_or_admin()
+    or (chapter_id is not null and public.is_chapter_coordinator(chapter_id))
+  );
+
+drop policy if exists "Coordinators for their chapter or admins can delete events" on public.events;
+create policy "Coordinators for their chapter or admins can delete events"
+  on public.events for delete
+  using (
+    public.is_super_admin()
+    or public.is_moderator_or_admin()
+    or (chapter_id is not null and public.is_chapter_coordinator(chapter_id))
+  );
+
+-- -----------------------------------------------------------------------------
+-- 9. Event Registrations
+-- -----------------------------------------------------------------------------
+drop policy if exists "Users see own registrations; chapter coordinators & admins see event registrations" on public.event_registrations;
+create policy "Users see own registrations; chapter coordinators & admins see event registrations"
+  on public.event_registrations for select
+  using (
+    profile_id = auth.uid()
+    or public.is_moderator_or_admin()
+    or exists (
+      select 1 from public.events e
+      where e.id = event_id and e.chapter_id is not null and public.is_chapter_coordinator(e.chapter_id)
+    )
+  );
+
+drop policy if exists "Public or authenticated users can register for published events requiring registration" on public.event_registrations;
+create policy "Public or authenticated users can register for published events requiring registration"
+  on public.event_registrations for insert
+  with check (
+    (profile_id is null or profile_id = auth.uid())
+    and exists (
+      select 1 from public.events e
+      where e.id = event_id and e.status = 'published' and e.registration_required = true
+    )
+  );
+
+drop policy if exists "Coordinators and admins can remove event registrations" on public.event_registrations;
+create policy "Coordinators and admins can remove event registrations"
+  on public.event_registrations for delete
+  using (
+    profile_id = auth.uid()
+    or public.is_moderator_or_admin()
+    or exists (
+      select 1 from public.events e
+      where e.id = event_id and e.chapter_id is not null and public.is_chapter_coordinator(e.chapter_id)
+    )
+  );
+
+-- -----------------------------------------------------------------------------
+-- 10. Resources
+-- -----------------------------------------------------------------------------
+drop policy if exists "Published resources are public; admins/moderators see all" on public.resources;
+create policy "Published resources are public; admins/moderators see all"
+  on public.resources for select
+  using (is_published = true or public.is_moderator_or_admin());
+
+drop policy if exists "Admins and moderators can manage resources" on public.resources;
+create policy "Admins and moderators can manage resources"
+  on public.resources for all
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 11. Notifications
+-- -----------------------------------------------------------------------------
+drop policy if exists "Users can view their own notifications" on public.notifications;
+create policy "Users can view their own notifications"
+  on public.notifications for select
+  using (recipient_id = auth.uid());
+
+drop policy if exists "Users can mark their own notifications as read" on public.notifications;
+create policy "Users can mark their own notifications as read"
+  on public.notifications for update
+  using (recipient_id = auth.uid())
+  with check (recipient_id = auth.uid());
+
+-- -----------------------------------------------------------------------------
+-- 12. Reports
+-- -----------------------------------------------------------------------------
+drop policy if exists "Active members can submit reports" on public.reports;
+create policy "Active members can submit reports"
+  on public.reports for insert
+  with check (reporter_id = auth.uid() and public.is_active_member());
+
+drop policy if exists "Moderators and admins view and resolve reports; reporters see own" on public.reports;
+create policy "Moderators and admins view and resolve reports; reporters see own"
+  on public.reports for select
+  using (reporter_id = auth.uid() or public.is_moderator_or_admin());
+
+drop policy if exists "Moderators and admins can update reports" on public.reports;
+create policy "Moderators and admins can update reports"
+  on public.reports for update
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 13. Moderation Logs
+-- -----------------------------------------------------------------------------
+drop policy if exists "Moderators and admins can read moderation logs" on public.moderation_logs;
+create policy "Moderators and admins can read moderation logs"
+  on public.moderation_logs for select
+  using (public.is_moderator_or_admin());
+
+drop policy if exists "Moderators and admins can insert moderation logs" on public.moderation_logs;
+create policy "Moderators and admins can insert moderation logs"
+  on public.moderation_logs for insert
+  with check (actor_id = auth.uid() and public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 14. Join Requests
+-- -----------------------------------------------------------------------------
+drop policy if exists "Anyone can submit a join or chapter request" on public.join_requests;
+create policy "Anyone can submit a join or chapter request"
+  on public.join_requests for insert
+  with check (status = 'pending' and reviewed_by is null);
+
+drop policy if exists "Admins and moderators can view and review join requests" on public.join_requests;
+create policy "Admins and moderators can view and review join requests"
+  on public.join_requests for select
+  using (public.is_moderator_or_admin());
+
+drop policy if exists "Admins and moderators can update join requests" on public.join_requests;
+create policy "Admins and moderators can update join requests"
+  on public.join_requests for update
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+
+-- -----------------------------------------------------------------------------
+-- 15. Contact Messages
+-- -----------------------------------------------------------------------------
+drop policy if exists "Anyone can send a contact message" on public.contact_messages;
+create policy "Anyone can send a contact message"
+  on public.contact_messages for insert
+  with check (is_resolved = false);
+
+drop policy if exists "Admins and moderators can view and resolve contact messages" on public.contact_messages;
+create policy "Admins and moderators can view and resolve contact messages"
+  on public.contact_messages for select
+  using (public.is_moderator_or_admin());
+
+drop policy if exists "Admins and moderators can update contact messages" on public.contact_messages;
+create policy "Admins and moderators can update contact messages"
+  on public.contact_messages for update
+  using (public.is_moderator_or_admin())
+  with check (public.is_moderator_or_admin());
+-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Supabase Storage Buckets & Access Policies (Idempotent)
+-- Migration: 0003_storage_buckets.sql
+-- =============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'community-media-pending',
+  'community-media-pending',
+  false,
+  5242880,
+  array['image/webp', 'image/jpeg', 'image/png']
+)
+on conflict (id) do update
+  set public = false,
+      file_size_limit = 5242880,
+      allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png'];
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'community-media-public',
+  'community-media-public',
+  true,
+  5242880,
+  array['image/webp', 'image/jpeg', 'image/png']
+)
+on conflict (id) do update
+  set public = true,
+      file_size_limit = 5242880,
+      allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png'];
+
+-- -----------------------------------------------------------------------------
+-- Storage RLS Policies: community-media-pending
+-- -----------------------------------------------------------------------------
+drop policy if exists "Active members can upload to their own pending folder" on storage.objects;
+create policy "Active members can upload to their own pending folder"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'community-media-pending'
+    and public.is_active_member()
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "Uploaders and moderators can view pending media" on storage.objects;
+create policy "Uploaders and moderators can view pending media"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id = 'community-media-pending'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or public.is_moderator_or_admin()
+    )
+  );
+
+drop policy if exists "Uploaders and moderators can delete pending media" on storage.objects;
+create policy "Uploaders and moderators can delete pending media"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'community-media-pending'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or public.is_moderator_or_admin()
+    )
+  );
+
+-- -----------------------------------------------------------------------------
+-- Storage RLS Policies: community-media-public
+-- -----------------------------------------------------------------------------
+drop policy if exists "Approved community media is publicly readable" on storage.objects;
+create policy "Approved community media is publicly readable"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'community-media-public');
+
+drop policy if exists "Only moderators and admins can write or delete public media" on storage.objects;
+create policy "Only moderators and admins can write or delete public media"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'community-media-public'
+    and public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Only moderators and admins can delete public media" on storage.objects;
+create policy "Only moderators and admins can delete public media"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'community-media-public'
+    and public.is_moderator_or_admin()
+  );
+-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Author Post/Comment Guards & Atomic Storage Sync
+-- Migration: 0004_author_guards_and_storage_sync.sql
+-- =============================================================================
+
+-- 1. Allow authors to edit ONLY their own pending posts
+drop policy if exists "Authors can edit their own pending posts" on public.posts;
+create policy "Authors can edit their own pending posts"
+  on public.posts for update
+  using (author_id = auth.uid() and status = 'pending' and public.is_active_member())
+  with check (author_id = auth.uid() and status = 'pending');
+
+-- 2. Prevent non-moderators from altering post moderation/status fields
+create or replace function public.guard_post_moderation_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_role public.user_role;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+
+  select role into caller_role from public.profiles where id = auth.uid();
+
+  if caller_role not in ('moderator', 'super_admin') then
+    if new.author_id is distinct from old.author_id then
+      raise exception 'Post author cannot be changed.';
+    end if;
+    if new.status is distinct from old.status then
+      raise exception 'Only moderators or administrators may change post status.';
+    end if;
+    if new.moderated_by is distinct from old.moderated_by
+       or new.moderated_at is distinct from old.moderated_at
+       or new.published_at is distinct from old.published_at
+       or new.moderation_reason is distinct from old.moderation_reason then
+      raise exception 'Moderation metadata is restricted to moderators.';
+    end if;
+    if old.status <> 'pending' then
+      raise exception 'Only pending posts may be edited by their author.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_post_moderation_columns on public.posts;
+create trigger trg_guard_post_moderation_columns
+  before update on public.posts
+  for each row execute function public.guard_post_moderation_columns();
+
+-- 3. Prevent non-moderators from changing comment status or ownership
+create or replace function public.guard_comment_privileged_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_role public.user_role;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+
+  select role into caller_role from public.profiles where id = auth.uid();
+
+  if caller_role not in ('moderator', 'super_admin') then
+    if new.author_id is distinct from old.author_id
+       or new.post_id is distinct from old.post_id
+       or new.status is distinct from old.status then
+      raise exception 'You may only edit your own comment text.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_comment_privileged_columns on public.comments;
+create trigger trg_guard_comment_privileged_columns
+  before update on public.comments
+  for each row execute function public.guard_comment_privileged_columns();
+
+-- 4. Atomic storage_bytes_used sync on post_images insert/delete
+create or replace function public.sync_profile_storage_bytes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    update public.profiles
+    set storage_bytes_used = storage_bytes_used + new.file_size_bytes
+    where id = new.uploader_id;
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.profiles
+    set storage_bytes_used = greatest(0, storage_bytes_used - old.file_size_bytes)
+    where id = old.uploader_id;
+    return old;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_sync_profile_storage_bytes on public.post_images;
+create trigger trg_sync_profile_storage_bytes
+  after insert or delete on public.post_images
+  for each row execute function public.sync_profile_storage_bytes();
+-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Post Activity Categories & Coordinator Announcements
+-- Migration: 0005_post_categories_and_announcements.sql (Idempotent)
+-- =============================================================================
+
+do $$ begin
+  create type public.post_category as enum (
+    'fajr_gathering',
+    'community_activity',
+    'educational_session',
+    'community_announcement',
+    'general_update'
+  );
+exception when duplicate_object then null;
+end $$;
+
+alter table public.posts
+  add column if not exists activity_category public.post_category;
+
+create index if not exists idx_posts_category_approved
+  on public.posts(activity_category, published_at desc)
+  where status = 'approved';
+
+-- Allow Chapter Coordinators to manage (publish/remove) announcements for their assigned chapter
+drop policy if exists "Chapter coordinators can create announcements for assigned chapters" on public.posts;
+create policy "Chapter coordinators can create announcements for assigned chapters"
+  on public.posts for insert
+  with check (
+    author_id = auth.uid()
+    and activity_category = 'community_announcement'
+    and public.is_chapter_coordinator(chapter_id)
+  );
+
+drop policy if exists "Chapter coordinators can manage announcements for assigned chapters" on public.posts;
+create policy "Chapter coordinators can manage announcements for assigned chapters"
+  on public.posts for update
+  using (
+    activity_category = 'community_announcement'
+    and public.is_chapter_coordinator(chapter_id)
+  )
+  with check (
+    activity_category = 'community_announcement'
+    and public.is_chapter_coordinator(chapter_id)
+  );
+
+-- Update moderation guard trigger so Chapter Coordinators may manage announcements for their own chapter
+create or replace function public.guard_post_moderation_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_role public.user_role;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+
+  select role into caller_role from public.profiles where id = auth.uid();
+
+  if caller_role in ('moderator', 'super_admin') then
+    return new;
+  end if;
+
+  if caller_role = 'chapter_coordinator'
+     and old.activity_category = 'community_announcement'
+     and new.activity_category = 'community_announcement'
+     and public.is_chapter_coordinator(old.chapter_id) then
+    if new.author_id is distinct from old.author_id or new.chapter_id is distinct from old.chapter_id then
+      raise exception 'Announcement author and chapter cannot be changed.';
+    end if;
+    return new;
+  end if;
+
+  if new.author_id is distinct from old.author_id then
+    raise exception 'Post author cannot be changed.';
+  end if;
+  if new.status is distinct from old.status then
+    raise exception 'Only moderators or administrators may change post status.';
+  end if;
+  if new.moderated_by is distinct from old.moderated_by
+     or new.moderated_at is distinct from old.moderated_at
+     or new.published_at is distinct from old.published_at
+     or new.moderation_reason is distinct from old.moderation_reason then
+    raise exception 'Moderation metadata is restricted to moderators.';
+  end if;
+  if old.status <> 'pending' then
+    raise exception 'Only pending posts may be edited by their author.';
+  end if;
+
+  return new;
+end;
+$$;
+-- =============================================================================
+-- RijÄl al-Fajr Kashmir â€” Milestone 4: Event Covers, Resource Types & Docs
+-- Migration: 0006_milestone4_events_gallery_resources.sql (Idempotent)
+-- =============================================================================
+
+-- 1. Event cover image URL
+alter table public.events
+  add column if not exists cover_image_url text;
+
+-- 2. Expand resource_type enum safely (cannot run inside transaction block on older PG if in DO, so alter type if not exists)
+alter type public.resource_type add value if not exists 'beneficial_reminder';
+alter type public.resource_type add value if not exists 'preparation_guide';
+alter type public.resource_type add value if not exists 'parent_guidance';
+alter type public.resource_type add value if not exists 'document';
+
+-- 3. Optional downloadable document URL on resources
+alter table public.resources
+  add column if not exists document_url text;
+
+-- 4. Public-read / admin-write bucket for curated event covers & resource documents
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'curated-assets',
+  'curated-assets',
+  true,
+  10485760,
+  array['image/webp', 'image/jpeg', 'image/png', 'application/pdf']
+)
+on conflict (id) do update
+  set public = true,
+      file_size_limit = 10485760,
+      allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png', 'application/pdf'];
+
+drop policy if exists "Curated assets are publicly readable" on storage.objects;
+create policy "Curated assets are publicly readable"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'curated-assets');
+
+drop policy if exists "Coordinators and admins can upload curated assets" on storage.objects;
+create policy "Coordinators and admins can upload curated assets"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'curated-assets'
+    and exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid()
+        and p.status = 'active'
+        and p.role in ('chapter_coordinator', 'moderator', 'super_admin')
+    )
+  );
+
+drop policy if exists "Coordinators and admins can delete curated assets" on storage.objects;
+create policy "Coordinators and admins can delete curated assets"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id = 'curated-assets'
+    and exists (
+      select 1 from public.profiles p
+      where p.id = auth.uid()
+        and p.status = 'active'
+        and p.role in ('chapter_coordinator', 'moderator', 'super_admin')
+    )
+  );

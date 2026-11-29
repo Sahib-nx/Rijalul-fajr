@@ -1,0 +1,671 @@
+import "server-only";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { hasSupabaseServiceRole } from "@/lib/supabase/env";
+import { mediaService, MEDIA_QUOTAS } from "@/lib/media/media-service";
+import type {
+  Chapter,
+  EventItem,
+  JoinRequestItem,
+  Post,
+  PostImage,
+  Profile,
+  PublicProfile,
+  ReportItem,
+  ResourceItem,
+} from "@/lib/types/database";
+
+export interface AdminOverviewMetrics {
+  totalMembers: number;
+  activeChapters: number;
+  totalChapters: number;
+  pendingPosts: number;
+  upcomingEvents: number;
+  pendingJoinRequests: number;
+  openReports: number;
+  storageBytesUsed: number;
+  storageCapBytes: number;
+}
+
+export async function getAdminOverviewMetrics(): Promise<{
+  metrics: AdminOverviewMetrics;
+  recentLogs: Array<{
+    id: string;
+    action: string;
+    target_table: string;
+    reason: string | null;
+    created_at: string;
+    actor_name: string;
+  }>;
+}> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return {
+      metrics: {
+        totalMembers: 0,
+        activeChapters: 0,
+        totalChapters: 0,
+        pendingPosts: 0,
+        upcomingEvents: 0,
+        pendingJoinRequests: 0,
+        openReports: 0,
+        storageBytesUsed: 0,
+        storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
+      },
+      recentLogs: [],
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const [
+    membersCount,
+    activeChaptersCount,
+    totalChaptersCount,
+    pendingPostsCount,
+    upcomingEventsCount,
+    pendingJoinCount,
+    openReportsCount,
+    storageRows,
+    logsRows,
+  ] = await Promise.all([
+    supabase.from("profiles").select("*", { count: "exact", head: true }),
+    supabase
+      .from("chapters")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "active"),
+    supabase.from("chapters").select("*", { count: "exact", head: true }),
+    supabase
+      .from("posts")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "pending"),
+    supabase
+      .from("events")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "published")
+      .gte("starts_at", nowIso),
+    supabase
+      .from("join_requests")
+      .select("*", { count: "exact", head: true })
+      .eq("status", "pending"),
+    supabase
+      .from("reports")
+      .select("*", { count: "exact", head: true })
+      .in("status", ["open", "under_review"]),
+    supabase.from("post_images").select("file_size_bytes"),
+    supabase
+      .from("moderation_logs")
+      .select("id, actor_id, action, target_table, reason, created_at")
+      .order("created_at", { ascending: false })
+      .limit(10),
+  ]);
+
+  const storageBytesUsed = (storageRows.data ?? []).reduce(
+    (sum, r) => sum + (Number(r.file_size_bytes) || 0),
+    0
+  );
+
+  const rawLogs = logsRows.data ?? [];
+  const actorIds = [...new Set(rawLogs.map((l) => l.actor_id as string))];
+  const actorMap = new Map<string, string>();
+
+  if (actorIds.length > 0) {
+    const { data: actorProfiles } = await supabase
+      .from("profiles")
+      .select("id, display_name")
+      .in("id", actorIds);
+    for (const p of actorProfiles ?? []) {
+      actorMap.set(p.id as string, p.display_name as string);
+    }
+  }
+
+  return {
+    metrics: {
+      totalMembers: membersCount.count ?? 0,
+      activeChapters: activeChaptersCount.count ?? 0,
+      totalChapters: totalChaptersCount.count ?? 0,
+      pendingPosts: pendingPostsCount.count ?? 0,
+      upcomingEvents: upcomingEventsCount.count ?? 0,
+      pendingJoinRequests: pendingJoinCount.count ?? 0,
+      openReports: openReportsCount.count ?? 0,
+      storageBytesUsed,
+      storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
+    },
+    recentLogs: rawLogs.map((l) => ({
+      id: l.id as string,
+      action: l.action as string,
+      target_table: l.target_table as string,
+      reason: (l.reason as string | null) ?? null,
+      created_at: l.created_at as string,
+      actor_name: actorMap.get(l.actor_id as string) ?? "Staff",
+    })),
+  };
+}
+
+export async function getAdminMembers(filters?: {
+  search?: string;
+  role?: string;
+  status?: string;
+}): Promise<Profile[]> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return [];
+
+  let q = supabase
+    .from("profiles")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(60);
+
+  if (filters?.search?.trim()) {
+    const clean = filters.search.trim().replace(/[%_]/g, "");
+    if (clean) {
+      q = q.or(`display_name.ilike.%${clean}%,district.ilike.%${clean}%`);
+    }
+  }
+
+  if (
+    filters?.role &&
+    ["member", "chapter_coordinator", "moderator", "super_admin"].includes(
+      filters.role
+    )
+  ) {
+    q = q.eq("role", filters.role);
+  }
+
+  if (
+    filters?.status &&
+    ["active", "pending", "suspended"].includes(filters.status)
+  ) {
+    q = q.eq("status", filters.status);
+  }
+
+  const { data } = await q;
+  return (data ?? []) as Profile[];
+}
+
+export async function getAdminChaptersAndRequests(
+  viewerId: string,
+  viewerRole: string
+): Promise<{
+  chapters: Chapter[];
+  coordinators: Profile[];
+  joinRequests: JoinRequestItem[];
+  chapterMembers: Array<{
+    id: string;
+    chapter_id: string;
+    profile_id: string;
+    joined_at: string;
+    display_name: string;
+    district: string | null;
+  }>;
+  activeMembers: Array<{
+    id: string;
+    display_name: string;
+    district: string | null;
+  }>;
+  announcements: Array<{
+    id: string;
+    chapter_id: string;
+    content: string;
+    status: string;
+    created_at: string;
+  }>;
+}> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return {
+      chapters: [],
+      coordinators: [],
+      joinRequests: [],
+      chapterMembers: [],
+      activeMembers: [],
+      announcements: [],
+    };
+  }
+
+  let chaptersQuery = supabase
+    .from("chapters")
+    .select("*")
+    .order("district", { ascending: true })
+    .order("name", { ascending: true });
+
+  if (viewerRole === "chapter_coordinator") {
+    chaptersQuery = chaptersQuery.eq("coordinator_id", viewerId);
+  }
+
+  const isModOrAdmin = viewerRole === "moderator" || viewerRole === "super_admin";
+
+  const [{ data: chapters }, { data: coordinators }, { data: joinRequests }] =
+    await Promise.all([
+      chaptersQuery,
+      isModOrAdmin
+        ? supabase
+            .from("profiles")
+            .select("*")
+            .in("role", ["chapter_coordinator", "moderator", "super_admin"])
+            .eq("status", "active")
+            .order("display_name", { ascending: true })
+        : Promise.resolve({ data: [] }),
+      isModOrAdmin
+        ? supabase
+            .from("join_requests")
+            .select("*")
+            .order("created_at", { ascending: false })
+            .limit(50)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+  const chapterRows = (chapters ?? []) as Chapter[];
+  const chapterIds = chapterRows.map((c) => c.id);
+
+  let chapterMembers: Array<{
+    id: string;
+    chapter_id: string;
+    profile_id: string;
+    joined_at: string;
+    display_name: string;
+    district: string | null;
+  }> = [];
+
+  if (chapterIds.length > 0) {
+    const { data: cmRows } = await supabase
+      .from("chapter_members")
+      .select("id, chapter_id, profile_id, joined_at")
+      .in("chapter_id", chapterIds)
+      .order("joined_at", { ascending: false })
+      .limit(100);
+
+    const rawCm = cmRows ?? [];
+    const memberIds = [...new Set(rawCm.map((r) => r.profile_id as string))];
+    const profileMap = new Map<
+      string,
+      { display_name: string; district: string | null }
+    >();
+
+    if (memberIds.length > 0) {
+      const db = hasSupabaseServiceRole()
+        ? createSupabaseAdminClient()
+        : supabase;
+      const { data: profs } = await db
+        .from("profiles")
+        .select("id, display_name, district")
+        .in("id", memberIds);
+      for (const p of profs ?? []) {
+        profileMap.set(p.id as string, {
+          display_name: p.display_name as string,
+          district: (p.district as string | null) ?? null,
+        });
+      }
+    }
+
+    chapterMembers = rawCm.map((r) => ({
+      id: r.id as string,
+      chapter_id: r.chapter_id as string,
+      profile_id: r.profile_id as string,
+      joined_at: r.joined_at as string,
+      display_name:
+        profileMap.get(r.profile_id as string)?.display_name ?? "Member",
+      district: profileMap.get(r.profile_id as string)?.district ?? null,
+    }));
+  }
+
+  let activeMembers: Array<{
+    id: string;
+    display_name: string;
+    district: string | null;
+  }> = [];
+  if (viewerRole === "super_admin") {
+    const { data: memList } = await supabase
+      .from("profiles")
+      .select("id, display_name, district")
+      .eq("status", "active")
+      .order("display_name", { ascending: true })
+      .limit(100);
+    activeMembers = (memList ?? []) as typeof activeMembers;
+  }
+
+  let announcements: Array<{
+    id: string;
+    chapter_id: string;
+    content: string;
+    status: string;
+    created_at: string;
+  }> = [];
+
+  if (chapterIds.length > 0) {
+    const { data: annRows } = await supabase
+      .from("posts")
+      .select("id, chapter_id, content, status, created_at")
+      .in("chapter_id", chapterIds)
+      .eq("activity_category", "community_announcement")
+      .order("created_at", { ascending: false })
+      .limit(30);
+    announcements = (annRows ?? []) as typeof announcements;
+  }
+
+  return {
+    chapters: chapterRows,
+    coordinators: (coordinators ?? []) as Profile[],
+    joinRequests: (joinRequests ?? []) as JoinRequestItem[],
+    chapterMembers,
+    activeMembers,
+    announcements,
+  };
+}
+
+export async function getAdminCommentsAndHistory(): Promise<{
+  comments: Array<{
+    id: string;
+    post_id: string;
+    content: string;
+    status: string;
+    created_at: string;
+    author_name: string;
+    post_excerpt: string;
+  }>;
+  history: Array<{
+    id: string;
+    action: string;
+    target_table: string;
+    reason: string | null;
+    created_at: string;
+    actor_name: string;
+  }>;
+}> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { comments: [], history: [] };
+
+  const [{ data: commentsRaw }, { data: logsRaw }] = await Promise.all([
+    supabase
+      .from("comments")
+      .select("id, post_id, author_id, content, status, created_at")
+      .order("created_at", { ascending: false })
+      .limit(40),
+    supabase
+      .from("moderation_logs")
+      .select("id, actor_id, action, target_table, reason, created_at")
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  const rawComments = commentsRaw ?? [];
+  const rawLogs = logsRaw ?? [];
+
+  const profileIds = [
+    ...new Set([
+      ...rawComments.map((c) => c.author_id as string),
+      ...rawLogs.map((l) => l.actor_id as string),
+    ]),
+  ];
+  const postIds = [...new Set(rawComments.map((c) => c.post_id as string))];
+
+  const db = hasSupabaseServiceRole() ? createSupabaseAdminClient() : supabase;
+
+  const [profilesRes, postsRes] = await Promise.all([
+    profileIds.length > 0
+      ? db.from("profiles").select("id, display_name").in("id", profileIds)
+      : Promise.resolve({ data: [] }),
+    postIds.length > 0
+      ? db.from("posts").select("id, content").in("id", postIds)
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const nameMap = new Map<string, string>(
+    (profilesRes.data ?? []).map((p) => [
+      p.id as string,
+      p.display_name as string,
+    ])
+  );
+  const postMap = new Map<string, string>(
+    (postsRes.data ?? []).map((p) => [p.id as string, p.content as string])
+  );
+
+  return {
+    comments: rawComments.map((c) => ({
+      id: c.id as string,
+      post_id: c.post_id as string,
+      content: c.content as string,
+      status: c.status as string,
+      created_at: c.created_at as string,
+      author_name: nameMap.get(c.author_id as string) ?? "Member",
+      post_excerpt: postMap.get(c.post_id as string) ?? "Post",
+    })),
+    history: rawLogs.map((l) => ({
+      id: l.id as string,
+      action: l.action as string,
+      target_table: l.target_table as string,
+      reason: (l.reason as string | null) ?? null,
+      created_at: l.created_at as string,
+      actor_name: nameMap.get(l.actor_id as string) ?? "Staff",
+    })),
+  };
+}
+
+export async function getAdminPostsForModeration(
+  statusFilter: "pending" | "approved" | "rejected" | "removed"
+): Promise<Post[]> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("posts")
+    .select(
+      "*, chapter:chapters(id, slug, name, district), images:post_images(*)"
+    )
+    .eq("status", statusFilter)
+    .order("created_at", { ascending: statusFilter === "pending" })
+    .limit(30);
+
+  const posts = (data ?? []) as Post[];
+  if (posts.length === 0) return [];
+
+  const authorIds = [...new Set(posts.map((p) => p.author_id))];
+  const { data: profiles } = await supabase
+    .from("profiles")
+    .select("id, display_name, avatar_url, district, role, is_minor_managed")
+    .in("id", authorIds);
+
+  const authorMap = new Map<string, PublicProfile>();
+  for (const p of profiles ?? []) {
+    authorMap.set(p.id as string, {
+      id: p.id as string,
+      safe_display_name: p.display_name as string,
+      avatar_url: (p.avatar_url as string | null) ?? null,
+      district: (p.district as string | null) ?? null,
+      role: p.role as PublicProfile["role"],
+      is_minor_managed: Boolean(p.is_minor_managed),
+    });
+  }
+
+  const resolvedPosts: Post[] = [];
+  for (const post of posts) {
+    const resolvedImages: PostImage[] = [];
+    for (const img of (post.images ?? [])
+      .slice()
+      .sort((a, b) => a.display_order - b.display_order)) {
+      let resolvedUrl: string | undefined;
+      let resolvedThumb: string | undefined;
+
+      if (img.storage_bucket === "community-media-pending") {
+        if (hasSupabaseServiceRole()) {
+          resolvedUrl =
+            (await mediaService.getSignedPreviewUrl(img.storage_path)) ??
+            undefined;
+          resolvedThumb =
+            (await mediaService.getSignedPreviewUrl(img.thumbnail_path)) ??
+            undefined;
+        }
+      } else {
+        resolvedUrl = supabase.storage
+          .from("community-media-public")
+          .getPublicUrl(img.storage_path).data.publicUrl;
+        resolvedThumb = supabase.storage
+          .from("community-media-public")
+          .getPublicUrl(img.thumbnail_path).data.publicUrl;
+      }
+
+      resolvedImages.push({
+        ...img,
+        resolved_url: resolvedUrl,
+        resolved_thumbnail_url: resolvedThumb,
+      });
+    }
+
+    resolvedPosts.push({
+      ...post,
+      author: authorMap.get(post.author_id) ?? null,
+      images: resolvedImages,
+    });
+  }
+
+  return resolvedPosts;
+}
+
+export async function getAdminEventsAndRegistrations(
+  viewerId: string,
+  viewerRole: string
+): Promise<{
+  events: EventItem[];
+  chapters: Chapter[];
+  registrations: Array<{
+    id: string;
+    event_id: string;
+    registrant_name: string;
+    registrant_email: string;
+    participant_type: string;
+    guardian_confirmed: boolean;
+    notes: string | null;
+    created_at: string;
+  }>;
+}> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { events: [], chapters: [], registrations: [] };
+
+  let chaptersQuery = supabase
+    .from("chapters")
+    .select("*")
+    .order("name", { ascending: true });
+
+  if (viewerRole === "chapter_coordinator") {
+    chaptersQuery = chaptersQuery.eq("coordinator_id", viewerId);
+  }
+
+  const { data: chaptersData } = await chaptersQuery;
+  const chapters = (chaptersData ?? []) as Chapter[];
+
+  let eventsQuery = supabase
+    .from("events")
+    .select("*, chapter:chapters(id, slug, name, district)")
+    .order("starts_at", { ascending: false })
+    .limit(40);
+
+  if (viewerRole === "chapter_coordinator") {
+    const ownedIds = chapters.map((c) => c.id);
+    if (ownedIds.length === 0) {
+      return { events: [], chapters: [], registrations: [] };
+    }
+    eventsQuery = eventsQuery.in("chapter_id", ownedIds);
+  }
+
+  const { data: eventsData } = await eventsQuery;
+  const events = (eventsData ?? []) as EventItem[];
+  const eventIds = events.map((e) => e.id);
+
+  let registrations: Array<{
+    id: string;
+    event_id: string;
+    registrant_name: string;
+    registrant_email: string;
+    participant_type: string;
+    guardian_confirmed: boolean;
+    notes: string | null;
+    created_at: string;
+  }> = [];
+
+  if (eventIds.length > 0) {
+    const { data: regData } = await supabase
+      .from("event_registrations")
+      .select("*")
+      .in("event_id", eventIds)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    registrations = (regData ?? []) as typeof registrations;
+  }
+
+  return { events, chapters, registrations };
+}
+
+export async function getAdminResources(): Promise<ResourceItem[]> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("resources")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  return (data ?? []) as ResourceItem[];
+}
+
+export async function getAdminReports(): Promise<
+  Array<
+    ReportItem & {
+      post_excerpt?: string | null;
+      comment_excerpt?: string | null;
+      reporter_name?: string;
+    }
+  >
+> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return [];
+
+  const { data } = await supabase
+    .from("reports")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  const reports = (data ?? []) as ReportItem[];
+  if (reports.length === 0) return [];
+
+  const postIds = reports
+    .map((r) => r.post_id)
+    .filter((id): id is string => Boolean(id));
+  const commentIds = reports
+    .map((r) => r.comment_id)
+    .filter((id): id is string => Boolean(id));
+  const reporterIds = [...new Set(reports.map((r) => r.reporter_id))];
+
+  const db = hasSupabaseServiceRole() ? createSupabaseAdminClient() : supabase;
+
+  const [postsRes, commentsRes, reportersRes] = await Promise.all([
+    postIds.length > 0
+      ? db.from("posts").select("id, content").in("id", postIds)
+      : Promise.resolve({ data: [] }),
+    commentIds.length > 0
+      ? db.from("comments").select("id, content").in("id", commentIds)
+      : Promise.resolve({ data: [] }),
+    db.from("profiles").select("id, display_name").in("id", reporterIds),
+  ]);
+
+  const postMap = new Map<string, string>(
+    (postsRes.data ?? []).map((p) => [p.id as string, p.content as string])
+  );
+  const commentMap = new Map<string, string>(
+    (commentsRes.data ?? []).map((c) => [c.id as string, c.content as string])
+  );
+  const reporterMap = new Map<string, string>(
+    (reportersRes.data ?? []).map((r) => [
+      r.id as string,
+      r.display_name as string,
+    ])
+  );
+
+  return reports.map((r) => ({
+    ...r,
+    post_excerpt: r.post_id ? postMap.get(r.post_id) ?? null : null,
+    comment_excerpt: r.comment_id ? commentMap.get(r.comment_id) ?? null : null,
+    reporter_name: reporterMap.get(r.reporter_id) ?? "Member",
+  }));
+}
