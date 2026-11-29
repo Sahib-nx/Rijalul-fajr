@@ -573,11 +573,23 @@ export async function reviewJoinRequestAction(
         title = "Membership request approved";
         body = `Your application has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
       }
-    } else {
-      title = "Update on your chapter application";
+    } else if (req.request_type === "join_chapter" && chapterInfo) {
+      title = "Chapter request rejected";
       body = trimmedNote
-        ? `Your request${chapterInfo ? ` for ${chapterInfo.name}` : ""} was not approved at this time. Note: ${trimmedNote}`
-        : `Your request${chapterInfo ? ` for ${chapterInfo.name}` : ""} was not approved at this time. Please check Settings or contact us for guidance.`;
+        ? `Your request to join ${chapterInfo.name} has been rejected. Reason: ${trimmedNote}`
+        : `Your request to join ${chapterInfo.name} has been rejected. Please check Settings or contact us for guidance.`;
+    } else if (req.request_type === "new_chapter") {
+      const proposedChapterName =
+        (req.proposed_chapter_name as string | null) ?? "a new local chapter";
+      title = "New chapter request rejected";
+      body = trimmedNote
+        ? `Your request to establish ${proposedChapterName} has been rejected. Reason: ${trimmedNote}`
+        : `Your request to establish ${proposedChapterName} has been rejected. Please check Settings or contact us for guidance.`;
+    } else {
+      title = "Membership request rejected";
+      body = trimmedNote
+        ? `Your membership application has been rejected. Reason: ${trimmedNote}`
+        : "Your membership application has been rejected. Please check Settings or contact us for guidance.";
     }
 
     await admin.from("notifications").insert({
@@ -1009,14 +1021,18 @@ export async function moderatePostAction(
         decision === "approved"
           ? "Your community post has been approved"
           : decision === "rejected"
-          ? "Update on your community submission"
-          : "A community post was removed by moderators",
+          ? "Your community post has been rejected"
+          : "Your community post was removed by moderators",
       body:
         decision === "approved"
           ? "Your reflection is now visible in the community feed."
+          : decision === "rejected"
+          ? reason
+            ? `Your submission was rejected. Reason: ${reason}`
+            : "Your submission was rejected following moderation review. Please review our community and safeguarding guidelines."
           : reason
-          ? `Moderator note: ${reason}`
-          : "Please review our community and safeguarding guidelines.",
+          ? `Your post was removed by moderators. Reason: ${reason}`
+          : "Your post was removed following moderation review. Please review our community and safeguarding guidelines.",
       link_url: decision === "approved" ? "/community" : "/profile",
     });
   }
@@ -1683,16 +1699,24 @@ export async function resolveReportAction(params: {
 
   if (params.removeTargetContent) {
     if (report.target_type === "post" && report.post_id) {
-      await moderatePostAction(
+      const modRes = await moderatePostAction(
         report.post_id as string,
         "removed",
         params.resolutionNote || "Removed following community report."
       );
+      if (modRes.error) {
+        return { error: `Could not remove reported post: ${modRes.error}` };
+      }
     } else if (report.target_type === "comment" && report.comment_id) {
-      await supabase
+      const { error: commentErr } = await supabase
         .from("comments")
         .update({ status: "removed" })
         .eq("id", report.comment_id);
+      if (commentErr) {
+        return {
+          error: `Could not remove reported comment: ${commentErr.message}`,
+        };
+      }
     }
   }
 

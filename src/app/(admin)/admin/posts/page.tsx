@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
@@ -11,6 +11,7 @@ import {
   AdminCommentsModeration,
   ModerationHistoryTable,
 } from "@/components/admin/ModerationCommentsAndHistory";
+import { FeedSkeleton } from "@/components/ui/Skeleton";
 
 export const metadata: Metadata = {
   title: "Moderation Queue",
@@ -25,6 +26,33 @@ const TABS = [
   { key: "history", label: "Moderation History" },
 ] as const;
 
+type ModerationTabKey = (typeof TABS)[number]["key"];
+
+async function ModerationTabContent({
+  activeTab,
+}: {
+  activeTab: ModerationTabKey;
+}) {
+  if (
+    activeTab === "pending" ||
+    activeTab === "approved" ||
+    activeTab === "rejected" ||
+    activeTab === "removed"
+  ) {
+    const posts = await getAdminPostsForModeration(activeTab);
+    return <PostModerationQueue posts={posts} activeStatus={activeTab} />;
+  }
+
+  const mode = activeTab === "comments" ? "comments" : "history";
+  const { comments, history } = await getAdminCommentsAndHistory(mode);
+
+  return activeTab === "comments" ? (
+    <AdminCommentsModeration comments={comments} />
+  ) : (
+    <ModerationHistoryTable history={history} />
+  );
+}
+
 export default async function AdminPostsPage({
   searchParams,
 }: {
@@ -33,21 +61,8 @@ export default async function AdminPostsPage({
   await requireRole(["moderator", "super_admin"], "/admin/posts");
   const sp = await searchParams;
   const activeTab = TABS.some((t) => t.key === sp.status)
-    ? (sp.status as (typeof TABS)[number]["key"])
+    ? (sp.status as ModerationTabKey)
     : "pending";
-
-  const isPostTab =
-    activeTab === "pending" ||
-    activeTab === "approved" ||
-    activeTab === "rejected" ||
-    activeTab === "removed";
-
-  const posts = isPostTab
-    ? await getAdminPostsForModeration(activeTab)
-    : [];
-  const { comments, history } = !isPostTab
-    ? await getAdminCommentsAndHistory()
-    : { comments: [], history: [] };
 
   return (
     <div className="space-y-6">
@@ -80,15 +95,9 @@ export default async function AdminPostsPage({
         ))}
       </div>
 
-      {isPostTab && (
-        <PostModerationQueue posts={posts} activeStatus={activeTab} />
-      )}
-      {activeTab === "comments" && (
-        <AdminCommentsModeration comments={comments} />
-      )}
-      {activeTab === "history" && (
-        <ModerationHistoryTable history={history} />
-      )}
+      <Suspense key={activeTab} fallback={<FeedSkeleton />}>
+        <ModerationTabContent activeTab={activeTab} />
+      </Suspense>
     </div>
   );
 }

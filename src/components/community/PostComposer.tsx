@@ -125,8 +125,8 @@ export function PostComposer({
     e.target.value = "";
     if (files.length === 0) return;
 
-    if (images.length + files.length > 4) {
-      setError("You may attach up to 4 photographs per post.");
+    if (images.length + files.length > 2) {
+      setError("You may attach up to 2 photographs per post.");
       return;
     }
 
@@ -419,7 +419,7 @@ export function PostComposer({
             Approved Photographs (optional, max 4)
           </FieldLabel>
           <span className="text-xs text-[#4D5E57]">
-            {images.length} / 4 selected
+            {images.length} / 2 selected
           </span>
         </div>
 
@@ -431,7 +431,7 @@ export function PostComposer({
           <span className="mt-2 text-sm font-medium text-[#183D32]">
             {processingImages
               ? "Compressing & optimizing to WebP..."
-              : "Click to select up to 4 photographs"}
+              : "Click to select up to 2 photographs"}
           </span>
           <span className="mt-1 text-xs text-[#4D5E57]">
             JPEG, PNG, or WebP · Max 5 MB per image · Resized to 1600px WebP
@@ -442,14 +442,14 @@ export function PostComposer({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             multiple
-            disabled={processingImages || images.length >= 4 || submitting}
+            disabled={processingImages || images.length >= 2 || submitting}
             onChange={handleFileSelect}
             className="sr-only"
           />
         </label>
 
         {images.length > 0 && (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {images.map((img) => (
               <div
                 key={img.id}
@@ -465,7 +465,7 @@ export function PostComposer({
                 <img
                   src={img.previewUrl}
                   alt={img.originalName}
-                  className="h-28 w-full object-cover"
+                  className="h-32 w-full object-cover"
                 />
                 {img.uploadStatus !== "uploaded" && (
                   <button
@@ -495,6 +495,11 @@ export function PostComposer({
                     />
                   )}
                 </div>
+                {img.uploadStatus === "failed" && img.uploadError && (
+                  <p className="px-2 pb-2 text-[10px] text-[#8B2E2E] leading-snug">
+                    {img.uploadError}
+                  </p>
+                )}
               </div>
             ))}
           </div>

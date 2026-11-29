@@ -105,6 +105,7 @@ export default async function EventDetailPage({
                   alt={event.title}
                   fill
                   sizes="(max-width: 1024px) 100vw, 600px"
+                  unoptimized={event.cover_image_url.startsWith("http")}
                   className="object-cover"
                 />
               </div>

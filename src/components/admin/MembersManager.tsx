@@ -32,32 +32,49 @@ export function MembersManager({
 
   function handleRoleChange(memberId: string, role: UserRole) {
     startTransition(async () => {
-      const res = await updateMemberRoleAction(memberId, role);
-      if (res.error) {
+      try {
+        const res = await updateMemberRoleAction(memberId, role);
+        if (res.error) {
+          toast({
+            title: "Role update failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        toast({ title: "Member role updated", type: "success" });
+      } catch {
         toast({
-          title: "Role update failed",
-          description: res.error,
+          title: "Connection error",
+          description: "Unable to update member role right now.",
           type: "error",
         });
-        return;
       }
-      toast({ title: "Member role updated", type: "success" });
     });
   }
 
   function executeStatusChange(memberId: string, status: AccountStatus) {
     startTransition(async () => {
-      const res = await updateMemberStatusAction(memberId, status);
-      if (res.error) {
+      try {
+        const res = await updateMemberStatusAction(memberId, status);
+        if (res.error) {
+          toast({
+            title: "Status update failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmSuspend(null);
+        toast({ title: `Account marked ${status}`, type: "success" });
+      } catch {
+        setConfirmSuspend(null);
         toast({
-          title: "Status update failed",
-          description: res.error,
+          title: "Connection error",
+          description: "Unable to update account status right now.",
           type: "error",
         });
-        return;
       }
-      setConfirmSuspend(null);
-      toast({ title: `Account marked ${status}`, type: "success" });
     });
   }
 

@@ -39,30 +39,55 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
   }
 
   function saveEdit(postId: string) {
+    if (editContent.trim().length < 5) {
+      toast({
+        title: "Content too short",
+        description: "Please write at least 5 characters before saving.",
+        type: "error",
+      });
+      return;
+    }
     startTransition(async () => {
-      const res = await editOwnPendingPostAction(postId, editContent);
-      if (res.error) {
-        toast({ title: "Update failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await editOwnPendingPostAction(postId, editContent);
+        if (res.error) {
+          toast({ title: "Update failed", description: res.error, type: "error" });
+          return;
+        }
+        setEditingId(null);
+        toast({ title: "Pending post updated", type: "success" });
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to save changes right now.",
+          type: "error",
+        });
       }
-      setEditingId(null);
-      toast({ title: "Pending post updated", type: "success" });
     });
   }
 
   function executeDelete(postId: string) {
     startTransition(async () => {
-      const res = await deleteOwnPostAction(postId);
-      if (res.error) {
-        toast({ title: "Delete failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await deleteOwnPostAction(postId);
+        if (res.error) {
+          toast({ title: "Delete failed", description: res.error, type: "error" });
+          return;
+        }
+        setConfirmDeleteId(null);
+        toast({
+          title: "Post deleted",
+          description: "Any attached images were removed and storage reclaimed.",
+          type: "success",
+        });
+      } catch {
+        setConfirmDeleteId(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to delete this post right now.",
+          type: "error",
+        });
       }
-      setConfirmDeleteId(null);
-      toast({
-        title: "Post deleted",
-        description: "Any attached images were removed and storage reclaimed.",
-        type: "success",
-      });
     });
   }
 
@@ -80,7 +105,7 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
                 <Badge
                   tone={
                     post.status === "approved"
-                      ? "sage"
+                      ? "success"
                       : post.status === "pending"
                       ? "gold"
                       : "danger"
@@ -109,8 +134,9 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
                 {post.status === "pending" && !isEditing && (
                   <button
                     type="button"
+                    disabled={pending}
                     onClick={() => startEdit(post)}
-                    className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-[#F3F1E8] hover:text-[#183D32]"
+                    className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-[#F3F1E8] hover:text-[#183D32] disabled:opacity-40"
                     title="Edit pending post"
                     aria-label="Edit pending post"
                   >
@@ -119,8 +145,9 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
                 )}
                 <button
                   type="button"
+                  disabled={pending}
                   onClick={() => setConfirmDeleteId(post.id)}
-                  className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-red-50 hover:text-[#8B2E2E]"
+                  className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-red-50 hover:text-[#8B2E2E] disabled:opacity-40"
                   title="Delete post"
                   aria-label="Delete post"
                 >
@@ -134,6 +161,7 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
                 <TextareaInput
                   rows={4}
                   maxLength={2500}
+                  disabled={pending}
                   value={editContent}
                   onChange={(e) => setEditContent(e.target.value)}
                 />
@@ -151,6 +179,7 @@ export function MemberSubmissionsList({ posts }: { posts: Post[] }) {
                     type="button"
                     size="sm"
                     variant="ghost"
+                    disabled={pending}
                     onClick={() => setEditingId(null)}
                   >
                     <X className="h-3.5 w-3.5" />

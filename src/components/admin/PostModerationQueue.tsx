@@ -29,6 +29,19 @@ export function PostModerationQueue({
     decision: "rejected" | "removed";
   } | null>(null);
 
+  function requestConfirm(postId: string, decision: "rejected" | "removed") {
+    const reason = reasons[postId]?.trim() ?? "";
+    if (!reason) {
+      toast({
+        title: "Moderation reason required",
+        description: "Please record a brief reason before rejecting or removing.",
+        type: "info",
+      });
+      return;
+    }
+    setConfirmAction({ postId, decision });
+  }
+
   function executeDecision(
     postId: string,
     decision: "approved" | "rejected" | "removed"
@@ -45,13 +58,22 @@ export function PostModerationQueue({
     }
 
     startTransition(async () => {
-      const res = await moderatePostAction(postId, decision, reason);
-      if (res.error) {
-        toast({ title: "Action failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await moderatePostAction(postId, decision, reason);
+        if (res.error) {
+          toast({ title: "Action failed", description: res.error, type: "error" });
+          return;
+        }
+        setConfirmAction(null);
+        toast({ title: `Post ${decision}`, type: "success" });
+      } catch {
+        setConfirmAction(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to complete moderation decision right now.",
+          type: "error",
+        });
       }
-      setConfirmAction(null);
-      toast({ title: `Post ${decision}`, type: "success" });
     });
   }
 
@@ -171,12 +193,7 @@ export function PostModerationQueue({
                     size="sm"
                     variant="danger"
                     loading={pending}
-                    onClick={() =>
-                      setConfirmAction({
-                        postId: post.id,
-                        decision: "rejected",
-                      })
-                    }
+                    onClick={() => requestConfirm(post.id, "rejected")}
                   >
                     <X className="h-3.5 w-3.5" />
                     Reject &amp; Purge Media
@@ -190,12 +207,7 @@ export function PostModerationQueue({
                   size="sm"
                   variant="danger"
                   loading={pending}
-                  onClick={() =>
-                    setConfirmAction({
-                      postId: post.id,
-                      decision: "removed",
-                    })
-                  }
+                  onClick={() => requestConfirm(post.id, "removed")}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Remove Published Post

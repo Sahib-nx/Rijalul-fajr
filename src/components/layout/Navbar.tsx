@@ -23,7 +23,13 @@ const publicLinks = [
   { href: "/contact", label: "Contact" },
 ];
 
-export function Navbar({ user }: { user?: NavUserSummary | null }) {
+export function Navbar({
+  user,
+  authLoading = false,
+}: {
+  user?: NavUserSummary | null;
+  authLoading?: boolean;
+}) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -78,7 +84,12 @@ export function Navbar({ user }: { user?: NavUserSummary | null }) {
 
         {/* Desktop Auth Actions */}
         <div className="hidden lg:flex items-center gap-2.5">
-          {user ? (
+          {authLoading ? (
+            <div
+              aria-hidden="true"
+              className="h-9 w-28 animate-pulse rounded-xl bg-[#DCE6DE]/70"
+            />
+          ) : user ? (
             <>
               <Link
                 href="/notifications"
@@ -161,7 +172,12 @@ export function Navbar({ user }: { user?: NavUserSummary | null }) {
               })}
 
               <div className="pt-3 mt-3 border-t border-[#183D32]/10 flex flex-col gap-2">
-                {user ? (
+                {authLoading ? (
+                  <div
+                    aria-hidden="true"
+                    className="h-10 w-full animate-pulse rounded-xl bg-[#DCE6DE]/70"
+                  />
+                ) : user ? (
                   <>
                     <Link
                       href="/notifications"

@@ -22,26 +22,41 @@ export function ChapterJoinButton({
 }) {
   const router = useRouter();
   const { toast } = useToast();
+  const [prevInitial, setPrevInitial] = useState(initialJoined);
   const [joined, setJoined] = useState(initialJoined);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pending, startTransition] = useTransition();
 
+  if (prevInitial !== initialJoined) {
+    setPrevInitial(initialJoined);
+    setJoined(initialJoined);
+  }
+
   function handleConfirmLeave() {
     startTransition(async () => {
-      const res = await toggleChapterMembershipAction(chapterId);
-      if (res.error) {
-        toast({ title: res.error, type: "error" });
+      try {
+        const res = await toggleChapterMembershipAction(chapterId);
+        if (res.error) {
+          toast({ title: res.error, type: "error" });
+          setConfirmOpen(false);
+          return;
+        }
+        setJoined(Boolean(res.joined));
         setConfirmOpen(false);
-        return;
+        toast({
+          title: "You have left the chapter",
+          description: "You may now apply to join another local chapter.",
+          type: "success",
+        });
+        router.refresh();
+      } catch {
+        setConfirmOpen(false);
+        toast({
+          title: "Connection error",
+          description: "Could not leave chapter right now. Please try again.",
+          type: "error",
+        });
       }
-      setJoined(Boolean(res.joined));
-      setConfirmOpen(false);
-      toast({
-        title: "You have left the chapter",
-        description: "You may now apply to join another local chapter.",
-        type: "success",
-      });
-      router.refresh();
     });
   }
 

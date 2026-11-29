@@ -36,6 +36,7 @@ export function EventCard({
               alt={event.title}
               fill
               sizes="(max-width: 768px) 100vw, 33vw"
+              unoptimized={event.cover_image_url.startsWith("http")}
               className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           </div>

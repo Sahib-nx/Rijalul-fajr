@@ -2,6 +2,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { hasSupabasePublicEnv } from "@/lib/supabase/env";
+import { createTimedFetch } from "@/lib/supabase/fetch";
 import {
   DEV_PREVIEW_CHAPTERS,
   DEV_PREVIEW_EVENTS,
@@ -43,12 +44,17 @@ export const POST_IMAGE_COLUMNS =
 export const PUBLIC_PROFILE_COLUMNS =
   "id, safe_display_name, avatar_url, district, role, is_minor_managed";
 
+const publicTimedFetch = createTimedFetch(8000);
+
 function createPublicClient(): SupabaseClient | null {
   if (!hasSupabasePublicEnv()) return null;
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { autoRefreshToken: false, persistSession: false } }
+    {
+      global: { fetch: publicTimedFetch },
+      auth: { autoRefreshToken: false, persistSession: false },
+    }
   );
 }
 
@@ -81,17 +87,30 @@ async function fetchAllActiveChaptersUncached(): Promise<{
     .order("name", { ascending: true });
 
   if (error) {
-    console.error("Error fetching active chapters:", error.message);
-    return { chapters: [], hasError: true };
+    throw new Error(`Error fetching active chapters: ${error.message}`);
   }
   return { chapters: (data ?? []) as Chapter[], hasError: false };
 }
 
-export const getCachedAllActiveChapters = unstable_cache(
+const getAllActiveChaptersCached = unstable_cache(
   fetchAllActiveChaptersUncached,
   ["all-active-chapters"],
   { revalidate: 60, tags: ["chapters"] }
 );
+
+export async function getCachedAllActiveChapters(): Promise<{
+  chapters: Chapter[];
+  hasError: boolean;
+}> {
+  try {
+    return await getAllActiveChaptersCached();
+  } catch (err) {
+    console.error(
+      err instanceof Error ? err.message : "Error fetching active chapters"
+    );
+    return { chapters: [], hasError: true };
+  }
+}
 
 const getActiveChaptersCached = unstable_cache(
   async (
@@ -133,18 +152,17 @@ const getActiveChaptersCached = unstable_cache(
 
       const { data, count, error } = await q;
       if (error) {
-        console.error("Error querying chapters:", error.message);
-      } else {
-        const rows = (data ?? []) as Chapter[];
-        const total = count ?? rows.length;
-        if (total > 0 || !isDevPreviewEnabled()) {
-          return {
-            chapters: rows,
-            totalCount: total,
-            hasMore: from + rows.length < total,
-            isPreview: false,
-          };
-        }
+        throw new Error(`Error querying chapters: ${error.message}`);
+      }
+      const rows = (data ?? []) as Chapter[];
+      const total = count ?? rows.length;
+      if (total > 0 || !isDevPreviewEnabled()) {
+        return {
+          chapters: rows,
+          totalCount: total,
+          hasMore: from + rows.length < total,
+          isPreview: false,
+        };
       }
     }
 
@@ -211,7 +229,7 @@ const getChapterBySlugCached = unstable_cache(
         .maybeSingle();
 
       if (chapErr) {
-        console.error("Error fetching chapter by slug:", chapErr.message);
+        throw new Error(`Error fetching chapter by slug: ${chapErr.message}`);
       }
 
       if (chapter) {
@@ -311,7 +329,7 @@ const getPublicEventsCached = unstable_cache(
 
     if (supabase) {
       const nowIso = new Date().toISOString();
-      const { chapters } = await getCachedAllActiveChapters();
+      const { chapters } = await getAllActiveChaptersCached();
 
       const matchedChapter = chapterSlug
         ? chapters.find((c) => c.slug === chapterSlug)
@@ -364,25 +382,23 @@ const getPublicEventsCached = unstable_cache(
         await Promise.all([upQ, pastQ]);
 
       if (upErr || pastErr) {
-        console.error(
-          "Error fetching public events:",
-          upErr?.message ?? pastErr?.message
+        throw new Error(
+          `Error fetching public events: ${upErr?.message ?? pastErr?.message}`
         );
-      } else {
-        const pastRows = (past ?? []) as unknown as EventItem[];
-        if (
-          (upcoming?.length ?? 0) > 0 ||
-          pastRows.length > 0 ||
-          !isDevPreviewEnabled()
-        ) {
-          return {
-            upcoming: (upcoming ?? []) as unknown as EventItem[],
-            past: pastRows.slice(0, pastPageSize),
-            chapters,
-            hasMorePast: pastRows.length > pastPageSize,
-            isPreview: false,
-          };
-        }
+      }
+      const pastRows = (past ?? []) as unknown as EventItem[];
+      if (
+        (upcoming?.length ?? 0) > 0 ||
+        pastRows.length > 0 ||
+        !isDevPreviewEnabled()
+      ) {
+        return {
+          upcoming: (upcoming ?? []) as unknown as EventItem[],
+          past: pastRows.slice(0, pastPageSize),
+          chapters,
+          hasMorePast: pastRows.length > pastPageSize,
+          isPreview: false,
+        };
       }
     }
 
@@ -434,7 +450,7 @@ const getEventBySlugCached = unstable_cache(
         .maybeSingle();
 
       if (error) {
-        console.error("Error fetching event by slug:", error.message);
+        throw new Error(`Error fetching event by slug: ${error.message}`);
       }
 
       if (data) {
@@ -510,18 +526,17 @@ const getPublishedResourcesCached = unstable_cache(
 
       const { data, count, error } = await q;
       if (error) {
-        console.error("Error fetching published resources:", error.message);
-      } else {
-        const rows = (data ?? []) as ResourceItem[];
-        const total = count ?? rows.length;
-        if (total > 0 || !isDevPreviewEnabled()) {
-          return {
-            resources: rows,
-            totalCount: total,
-            hasMore: from + rows.length < total,
-            isPreview: false,
-          };
-        }
+        throw new Error(`Error fetching published resources: ${error.message}`);
+      }
+      const rows = (data ?? []) as ResourceItem[];
+      const total = count ?? rows.length;
+      if (total > 0 || !isDevPreviewEnabled()) {
+        return {
+          resources: rows,
+          totalCount: total,
+          hasMore: from + rows.length < total,
+          isPreview: false,
+        };
       }
     }
 
@@ -582,7 +597,7 @@ const getPublicGalleryPhotosCached = unstable_cache(
 
     const supabase = createPublicClient();
     if (supabase) {
-      const { chapters } = await getCachedAllActiveChapters();
+      const { chapters } = await getAllActiveChaptersCached();
       const matchedChapter = chapterSlug
         ? chapters.find((c) => c.slug === chapterSlug)
         : undefined;
@@ -634,48 +649,47 @@ const getPublicGalleryPhotosCached = unstable_cache(
 
       const { data: postRows, error } = await postQ;
       if (error) {
-        console.error("Error fetching gallery photos:", error.message);
-      } else {
-        const hydrated = await hydratePublicPosts(
-          supabase,
-          (postRows ?? []) as unknown as Post[]
-        );
+        throw new Error(`Error fetching gallery photos: ${error.message}`);
+      }
+      const hydrated = await hydratePublicPosts(
+        supabase,
+        (postRows ?? []) as unknown as Post[]
+      );
 
-        const allPhotos: GalleryPhotoItem[] = [];
-        for (const p of hydrated) {
-          for (const img of p.images ?? []) {
-            if (
-              img.storage_bucket === "community-media-public" &&
-              img.resolved_thumbnail_url &&
-              img.resolved_url
-            ) {
-              allPhotos.push({
-                id: img.id,
-                postId: p.id,
-                thumbnailUrl: img.resolved_thumbnail_url,
-                fullUrl: img.resolved_url,
-                width: img.width,
-                height: img.height,
-                publishedAt: p.published_at ?? p.created_at,
-                caption: p.content,
-                category: p.activity_category ?? null,
-                chapter: p.chapter ?? null,
-                authorName: p.author?.safe_display_name ?? "Community Member",
-              });
-            }
+      const allPhotos: GalleryPhotoItem[] = [];
+      for (const p of hydrated) {
+        for (const img of p.images ?? []) {
+          if (
+            img.storage_bucket === "community-media-public" &&
+            img.resolved_thumbnail_url &&
+            img.resolved_url
+          ) {
+            allPhotos.push({
+              id: img.id,
+              postId: p.id,
+              thumbnailUrl: img.resolved_thumbnail_url,
+              fullUrl: img.resolved_url,
+              width: img.width,
+              height: img.height,
+              publishedAt: p.published_at ?? p.created_at,
+              caption: p.content,
+              category: p.activity_category ?? null,
+              chapter: p.chapter ?? null,
+              authorName: p.author?.safe_display_name ?? "Community Member",
+            });
           }
         }
+      }
 
-        if (allPhotos.length > 0 || !isDevPreviewEnabled()) {
-          const sliced = allPhotos.slice(from, to + 1);
-          return {
-            photos: sliced,
-            totalCount: allPhotos.length,
-            hasMore: from + sliced.length < allPhotos.length,
-            chapters,
-            isPreview: false,
-          };
-        }
+      if (allPhotos.length > 0 || !isDevPreviewEnabled()) {
+        const sliced = allPhotos.slice(from, to + 1);
+        return {
+          photos: sliced,
+          totalCount: allPhotos.length,
+          hasMore: from + sliced.length < allPhotos.length,
+          chapters,
+          isPreview: false,
+        };
       }
     }
 
@@ -778,13 +792,22 @@ async function fetchHomepageHighlightsUncached(): Promise<{
         .limit(3),
     ]);
 
+    const firstError =
+      chaptersRes.error ??
+      eventsRes.error ??
+      resourcesRes.error ??
+      postsRes.error;
+    if (firstError) {
+      throw new Error(`Error loading homepage highlights: ${firstError.message}`);
+    }
+
     const hasAnyLive =
       (chaptersRes.data?.length ?? 0) > 0 ||
       (eventsRes.data?.length ?? 0) > 0 ||
       (resourcesRes.data?.length ?? 0) > 0 ||
       (postsRes.data?.length ?? 0) > 0;
 
-    if (hasAnyLive) {
+    if (hasAnyLive || !isDevPreviewEnabled()) {
       const hydratedPosts = await hydratePublicPosts(
         supabase,
         (postsRes.data ?? []) as unknown as Post[]

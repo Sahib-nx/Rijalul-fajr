@@ -43,24 +43,44 @@ export async function POST(request: Request) {
       );
     }
 
-    if (displayOrder < 0 || displayOrder > 3) {
+    if (
+      displayOrder < 0 ||
+      displayOrder >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST
+    ) {
       return NextResponse.json(
-        { error: "Maximum 4 images per post is permitted." },
+        {
+          error: `Maximum ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} images per post is permitted.`,
+        },
         { status: 400 }
       );
     }
 
-    // Verify ownership of the pending post
-    const { data: post } = await supabase
-      .from("posts")
-      .select("id, author_id, status")
-      .eq("id", postId)
-      .single();
+    // Verify ownership of the pending post and enforce image limit
+    const [{ data: post }, { count: existingImageCount }] = await Promise.all([
+      supabase
+        .from("posts")
+        .select("id, author_id, status")
+        .eq("id", postId)
+        .single(),
+      supabase
+        .from("post_images")
+        .select("id", { count: "exact", head: true })
+        .eq("post_id", postId),
+    ]);
 
     if (!post || post.author_id !== session.userId || post.status !== "pending") {
       return NextResponse.json(
         { error: "Images may only be attached to your own pending post." },
         { status: 403 }
+      );
+    }
+
+    if ((existingImageCount ?? 0) >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST) {
+      return NextResponse.json(
+        {
+          error: `A post may contain at most ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} photographs.`,
+        },
+        { status: 400 }
       );
     }
 
@@ -127,12 +147,12 @@ export async function POST(request: Request) {
       }
     }
 
-    // Prevent duplicate upload by the same member
+    // Prevent duplicate upload of the same photograph within the same post
     const imageHash = sha256Hex(mainBytes);
     const { data: duplicate } = await supabase
       .from("post_images")
       .select("id")
-      .eq("uploader_id", session.userId)
+      .eq("post_id", postId)
       .eq("sha256_hash", imageHash)
       .limit(1);
 
@@ -140,7 +160,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "This photograph has already been uploaded in one of your posts (duplicate prevented).",
+            "This photograph is already attached to this post (duplicate prevented).",
         },
         { status: 409 }
       );

@@ -55,6 +55,7 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
               fill
               sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
               loading="lazy"
+              unoptimized={photo.thumbnailUrl.startsWith("http")}
               className="object-cover transition-transform duration-300 group-hover:scale-105"
             />
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-3 text-white opacity-95">
@@ -132,6 +133,7 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
                 alt="Approved community photograph"
                 fill
                 sizes="(max-width: 1024px) 100vw, 896px"
+                unoptimized={activePhoto.fullUrl.startsWith("http")}
                 className="object-contain"
               />
             </div>

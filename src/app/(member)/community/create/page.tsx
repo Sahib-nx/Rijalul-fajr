@@ -3,7 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { requireActiveMember } from "@/lib/auth/session";
-import { getActiveChapters } from "@/lib/data/public";
+import { getCachedAllActiveChapters } from "@/lib/data/public";
+import { isDevPreviewEnabled, DEV_PREVIEW_CHAPTERS } from "@/lib/data/dev-preview";
 import { PostComposer } from "@/components/community/PostComposer";
 
 export const metadata: Metadata = {
@@ -17,7 +18,10 @@ export default async function CreatePostPage({
 }) {
   await requireActiveMember("/community/create");
   const params = await searchParams;
-  const { chapters, isPreview } = await getActiveChapters();
+  const { chapters: liveChapters, hasError } = await getCachedAllActiveChapters();
+  const usePreview = liveChapters.length === 0 && hasError && isDevPreviewEnabled();
+  const chapters = usePreview ? DEV_PREVIEW_CHAPTERS : liveChapters;
+  const isPreview = usePreview;
 
   return (
     <div className="py-10 sm:py-14">

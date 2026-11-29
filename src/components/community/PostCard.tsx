@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -13,6 +13,8 @@ import {
   X,
   Send,
   Share2,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import type { CommentItem, Post } from "@/lib/types/database";
 import { POST_CATEGORY_LABELS } from "@/lib/constants/post-categories";
@@ -54,7 +56,8 @@ export function PostCard({
   const [comments, setComments] = useState<CommentItem[]>(initialComments);
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentInput, setCommentInput] = useState("");
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     type: "post" | "comment";
     id: string;
@@ -78,11 +81,25 @@ export function PostCard({
 
   const publishedDate = post.published_at ?? post.created_at;
   const formattedDate = POST_DATE_FORMATTER.format(new Date(publishedDate));
+  const commentsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      commentsAbortRef.current?.abort();
+    };
+  }, []);
 
   async function loadComments() {
+    commentsAbortRef.current?.abort();
+    const controller = new AbortController();
+    commentsAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
     setLoadingComments(true);
     try {
-      const res = await fetch(`/api/posts/${post.id}/comments`);
+      const res = await fetch(`/api/posts/${post.id}/comments`, {
+        signal: controller.signal,
+      });
       const json = (await res.json()) as {
         comments?: CommentItem[];
         error?: string;
@@ -90,15 +107,23 @@ export function PostCard({
       if (!res.ok) {
         throw new Error(json.error ?? "Failed to fetch comments");
       }
-      setComments(json.comments ?? []);
-    } catch {
+      if (commentsAbortRef.current === controller) {
+        setComments(json.comments ?? []);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
       toast({
         title: "Could not load comments",
         description: "Please check your connection and try again.",
         type: "error",
       });
     } finally {
-      setLoadingComments(false);
+      clearTimeout(timeoutId);
+      if (commentsAbortRef.current === controller) {
+        setLoadingComments(false);
+      }
     }
   }
 
@@ -240,7 +265,15 @@ export function PostCard({
     }
   }
 
-  const images = post.images ?? [];
+  const images = (post.images ?? []).filter((img) =>
+    Boolean(img.resolved_thumbnail_url ?? img.resolved_url)
+  );
+  const safeSlide = Math.min(activeSlide, Math.max(0, images.length - 1));
+  const activeLightboxImg =
+    lightboxIndex !== null ? images[lightboxIndex] ?? null : null;
+  const activeLightboxUrl = activeLightboxImg
+    ? activeLightboxImg.resolved_url ?? activeLightboxImg.resolved_thumbnail_url
+    : null;
 
   return (
     <article className="rounded-2xl border border-[#183D32]/12 bg-white p-5 sm:p-6 shadow-[0_2px_16px_-4px_rgba(24,61,50,0.06)]">
@@ -290,50 +323,99 @@ export function PostCard({
       </div>
 
       {/* Content */}
-      <p className="mt-4 text-sm sm:text-base leading-relaxed text-[#17221E] whitespace-pre-line">
+      <p className="mt-4 break-words [overflow-wrap:anywhere] text-sm sm:text-base leading-relaxed text-[#17221E] whitespace-pre-line">
         {post.content}
       </p>
 
-      {/* Up to 4 Lazy-Loaded WebP Thumbnails */}
+      {/* Compact Instagram-Style Media Carousel (max 2 photos) */}
       {images.length > 0 && (
-        <div
-          className={`mt-4 grid gap-2.5 ${
-            images.length === 1
-              ? "grid-cols-1"
-              : images.length === 2
-              ? "grid-cols-2"
-              : "grid-cols-2"
-          }`}
-        >
-          {images.map((img, index) => {
-            const thumbSrc = img.resolved_thumbnail_url ?? img.resolved_url;
-            const fullSrc = img.resolved_url ?? img.resolved_thumbnail_url;
-            if (!thumbSrc) return null;
+        <div className="mt-4 mx-auto w-full max-w-md sm:max-w-lg">
+          <div className="relative aspect-[4/3] max-h-[340px] sm:max-h-[380px] w-full overflow-hidden rounded-2xl border border-[#183D32]/12 bg-[#F3F1E8]">
+            <div
+              className="flex h-full w-full transition-transform duration-300 ease-out"
+              style={{ transform: `translateX(-${safeSlide * 100}%)` }}
+            >
+              {images.map((img, index) => {
+                const thumbSrc = img.resolved_thumbnail_url ?? img.resolved_url;
+                if (!thumbSrc) return null;
 
-            return (
-              <button
-                key={img.id}
-                type="button"
-                onClick={() => setLightboxUrl(fullSrc ?? thumbSrc)}
-                className={`group relative overflow-hidden rounded-xl border border-[#183D32]/10 bg-[#F3F1E8] ${
-                  images.length === 1
-                    ? "aspect-[16/10]"
-                    : images.length === 3 && index === 0
-                    ? "col-span-2 aspect-[16/9]"
-                    : "aspect-[4/3]"
-                }`}
-              >
-                <Image
-                  src={thumbSrc}
-                  alt={`Community activity photograph ${index + 1}`}
-                  fill
-                  sizes="(max-width: 640px) 100vw, 50vw"
-                  loading="lazy"
-                  className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                />
-              </button>
-            );
-          })}
+                return (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => setLightboxIndex(index)}
+                    className="group relative h-full w-full shrink-0 cursor-pointer focus:outline-none"
+                    aria-label={`View community activity photograph ${index + 1}`}
+                  >
+                    <Image
+                      src={thumbSrc}
+                      alt={`Community activity photograph ${index + 1}`}
+                      fill
+                      sizes="(max-width: 640px) 100vw, 512px"
+                      loading="lazy"
+                      unoptimized={thumbSrc.startsWith("http")}
+                      className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {images.length > 1 && (
+              <>
+                <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs">
+                  {safeSlide + 1} / {images.length}
+                </span>
+
+                {safeSlide > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveSlide((s) => Math.max(0, s - 1));
+                    }}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white shadow-sm backdrop-blur-xs transition hover:bg-black/75 cursor-pointer"
+                    aria-label="Previous photograph"
+                  >
+                    <ChevronLeft className="h-4.5 w-4.5" />
+                  </button>
+                )}
+
+                {safeSlide < images.length - 1 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveSlide((s) => Math.min(images.length - 1, s + 1));
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white shadow-sm backdrop-blur-xs transition hover:bg-black/75 cursor-pointer"
+                    aria-label="Next photograph"
+                  >
+                    <ChevronRight className="h-4.5 w-4.5" />
+                  </button>
+                )}
+
+                <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-black/40 px-2 py-1 backdrop-blur-xs">
+                  {images.map((img, index) => (
+                    <button
+                      key={img.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveSlide(index);
+                      }}
+                      aria-label={`Go to photograph ${index + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        index === safeSlide
+                          ? "w-4 bg-white"
+                          : "w-1.5 bg-white/60 hover:bg-white/85"
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -529,31 +611,66 @@ export function PostCard({
       )}
 
       {/* Lightbox */}
-      {lightboxUrl && (
+      {activeLightboxUrl && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => setLightboxIndex(null)}
           role="dialog"
           aria-modal="true"
           aria-label="Photograph viewer"
         >
           <button
             type="button"
-            onClick={() => setLightboxUrl(null)}
+            onClick={() => setLightboxIndex(null)}
             className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white hover:bg-white/25"
             aria-label="Close photograph"
           >
             <X className="h-5 w-5" />
           </button>
+
+          {images.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((prev) =>
+                    prev === null
+                      ? 0
+                      : (prev - 1 + images.length) % images.length
+                  );
+                }}
+                className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 rounded-full bg-white/15 p-2.5 text-white hover:bg-white/25"
+                aria-label="Previous photograph"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((prev) =>
+                    prev === null ? 0 : (prev + 1) % images.length
+                  );
+                }}
+                className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 rounded-full bg-white/15 p-2.5 text-white hover:bg-white/25"
+                aria-label="Next photograph"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
           <div
             className="relative max-h-[85vh] max-w-4xl w-full h-[75vh]"
             onClick={(e) => e.stopPropagation()}
           >
             <Image
-              src={lightboxUrl}
+              src={activeLightboxUrl}
               alt="Full-size community photograph"
               fill
               sizes="(max-width: 1024px) 100vw, 896px"
+              unoptimized={activeLightboxUrl.startsWith("http")}
               className="object-contain"
             />
           </div>

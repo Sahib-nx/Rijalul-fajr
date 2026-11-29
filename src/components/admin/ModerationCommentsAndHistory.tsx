@@ -48,17 +48,26 @@ export function AdminCommentsModeration({
 
   function handleDecision(commentId: string, status: "approved" | "removed") {
     startTransition(async () => {
-      const res = await moderateCommentAction(
-        commentId,
-        status,
-        status === "removed" ? "Removed by moderator review." : undefined
-      );
-      if (res.error) {
-        toast({ title: "Error", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await moderateCommentAction(
+          commentId,
+          status,
+          status === "removed" ? "Removed by moderator review." : undefined
+        );
+        if (res.error) {
+          toast({ title: "Error", description: res.error, type: "error" });
+          return;
+        }
+        setConfirmRemoveId(null);
+        toast({ title: `Comment ${status}`, type: "success" });
+      } catch {
+        setConfirmRemoveId(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to moderate comment right now.",
+          type: "error",
+        });
       }
-      setConfirmRemoveId(null);
-      toast({ title: `Comment ${status}`, type: "success" });
     });
   }
 

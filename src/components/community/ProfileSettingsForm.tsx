@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useActionState, useEffect } from "react";
+import React, { useActionState, useEffect, useRef, useState } from "react";
 import { updateProfileSettingsAction } from "@/app/(member)/actions";
 import { useToast } from "@/components/providers/ToastProvider";
 import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
@@ -21,8 +21,26 @@ export function ProfileSettingsForm({ profile }: { profile: Profile }) {
     initialState
   );
   const { toast } = useToast();
+  const lastStateRef = useRef(state);
+
+  const profileKey = `${profile.display_name}|${profile.district ?? ""}|${profile.area ?? ""}|${profile.bio ?? ""}`;
+  const [prevProfileKey, setPrevProfileKey] = useState(profileKey);
+  const [displayName, setDisplayName] = useState(profile.display_name);
+  const [district, setDistrict] = useState(profile.district ?? "");
+  const [area, setArea] = useState(profile.area ?? "");
+  const [bio, setBio] = useState(profile.bio ?? "");
+
+  if (prevProfileKey !== profileKey) {
+    setPrevProfileKey(profileKey);
+    setDisplayName(profile.display_name);
+    setDistrict(profile.district ?? "");
+    setArea(profile.area ?? "");
+    setBio(profile.bio ?? "");
+  }
 
   useEffect(() => {
+    if (lastStateRef.current === state) return;
+    lastStateRef.current = state;
     if (state.success) {
       toast({ title: "Profile updated", type: "success" });
     } else if (state.error) {
@@ -56,7 +74,8 @@ export function ProfileSettingsForm({ profile }: { profile: Profile }) {
         <TextInput
           id="displayName"
           name="displayName"
-          defaultValue={profile.display_name}
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
           required
           maxLength={60}
         />
@@ -68,7 +87,8 @@ export function ProfileSettingsForm({ profile }: { profile: Profile }) {
           <SelectInput
             id="district"
             name="district"
-            defaultValue={profile.district ?? ""}
+            value={district}
+            onChange={(e) => setDistrict(e.target.value)}
           >
             <option value="">Select district</option>
             {KASHMIR_DISTRICTS.map((d) => (
@@ -84,7 +104,8 @@ export function ProfileSettingsForm({ profile }: { profile: Profile }) {
           <TextInput
             id="area"
             name="area"
-            defaultValue={profile.area ?? ""}
+            value={area}
+            onChange={(e) => setArea(e.target.value)}
             placeholder="Your town or mohalla"
           />
         </div>
@@ -97,7 +118,8 @@ export function ProfileSettingsForm({ profile }: { profile: Profile }) {
           name="bio"
           rows={3}
           maxLength={400}
-          defaultValue={profile.bio ?? ""}
+          value={bio}
+          onChange={(e) => setBio(e.target.value)}
           placeholder="Brief community introduction..."
         />
       </div>

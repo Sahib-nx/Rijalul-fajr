@@ -195,6 +195,11 @@ export default async function ChapterDetailPage({
                         src={post.images[0].resolved_thumbnail_url}
                         alt="Approved chapter activity"
                         fill
+                        sizes="(max-width: 768px) 100vw, 33vw"
+                        loading="lazy"
+                        unoptimized={post.images[0].resolved_thumbnail_url.startsWith(
+                          "http"
+                        )}
                         className="object-cover"
                       />
                     </div>

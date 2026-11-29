@@ -105,6 +105,20 @@ export async function getAdminOverviewMetrics(): Promise<{
   );
 
   const rawLogs = logsRows.data ?? [];
+  const primaryError =
+    membersCount.error ??
+    chaptersStatusRows.error ??
+    pendingPostsCount.error ??
+    upcomingEventsCount.error ??
+    pendingJoinCount.error ??
+    openReportsCount.error ??
+    storageRows.error ??
+    logsRows.error;
+  if (primaryError) {
+    throw new Error(
+      `Unable to load admin overview metrics: ${primaryError.message}`
+    );
+  }
   const actorIds = [...new Set(rawLogs.map((l) => l.actor_id as string))];
   const actorMap = new Map<string, string>();
 
@@ -156,7 +170,7 @@ export async function getAdminMembers(filters?: {
     .limit(60);
 
   if (filters?.search?.trim()) {
-    const clean = filters.search.trim().replace(/[%_]/g, "");
+    const clean = filters.search.trim().replace(/[%_,()]/g, "");
     if (clean) {
       q = q.or(`display_name.ilike.%${clean}%,district.ilike.%${clean}%`);
     }
@@ -178,7 +192,10 @@ export async function getAdminMembers(filters?: {
     q = q.eq("status", filters.status);
   }
 
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) {
+    throw new Error(`Unable to load member records: ${error.message}`);
+  }
   return (data ?? []) as Profile[];
 }
 
@@ -235,10 +252,10 @@ export async function getAdminChaptersAndRequests(
   const isModOrAdmin = viewerRole === "moderator" || viewerRole === "super_admin";
 
   const [
-    { data: chapters },
-    { data: coordinators },
-    { data: joinRequests },
-    { data: activeMemberRows },
+    { data: chapters, error: chaptersErr },
+    { data: coordinators, error: coordErr },
+    { data: joinRequests, error: joinReqErr },
+    { data: activeMemberRows, error: activeMembersErr },
   ] = await Promise.all([
     chaptersQuery,
     isModOrAdmin
@@ -248,14 +265,14 @@ export async function getAdminChaptersAndRequests(
           .in("role", ["chapter_coordinator", "moderator", "super_admin"])
           .eq("status", "active")
           .order("display_name", { ascending: true })
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     isModOrAdmin
       ? supabase
           .from("join_requests")
           .select("*")
           .order("created_at", { ascending: false })
           .limit(50)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
     viewerRole === "super_admin"
       ? supabase
           .from("profiles")
@@ -263,8 +280,15 @@ export async function getAdminChaptersAndRequests(
           .eq("status", "active")
           .order("display_name", { ascending: true })
           .limit(100)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
   ]);
+
+  const firstErr = chaptersErr ?? coordErr ?? joinReqErr ?? activeMembersErr;
+  if (firstErr) {
+    throw new Error(
+      `Unable to load chapters and join requests: ${firstErr.message}`
+    );
+  }
 
   const chapterRows = (chapters ?? []) as Chapter[];
   const chapterIds = chapterRows.map((c) => c.id);
@@ -354,7 +378,9 @@ export async function getAdminChaptersAndRequests(
   };
 }
 
-export async function getAdminCommentsAndHistory(): Promise<{
+export async function getAdminCommentsAndHistory(
+  mode: "comments" | "history" | "both" = "both"
+): Promise<{
   comments: Array<{
     id: string;
     post_id: string;
@@ -376,18 +402,34 @@ export async function getAdminCommentsAndHistory(): Promise<{
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { comments: [], history: [] };
 
-  const [{ data: commentsRaw }, { data: logsRaw }] = await Promise.all([
-    supabase
-      .from("comments")
-      .select("id, post_id, author_id, content, status, created_at")
-      .order("created_at", { ascending: false })
-      .limit(40),
-    supabase
-      .from("moderation_logs")
-      .select("id, actor_id, action, target_table, reason, created_at")
-      .order("created_at", { ascending: false })
-      .limit(50),
+  const includeComments = mode === "comments" || mode === "both";
+  const includeHistory = mode === "history" || mode === "both";
+
+  const [
+    { data: commentsRaw, error: commentsErr },
+    { data: logsRaw, error: logsErr },
+  ] = await Promise.all([
+    includeComments
+      ? supabase
+          .from("comments")
+          .select("id, post_id, author_id, content, status, created_at")
+          .order("created_at", { ascending: false })
+          .limit(40)
+      : Promise.resolve({ data: [], error: null }),
+    includeHistory
+      ? supabase
+          .from("moderation_logs")
+          .select("id, actor_id, action, target_table, reason, created_at")
+          .order("created_at", { ascending: false })
+          .limit(50)
+      : Promise.resolve({ data: [], error: null }),
   ]);
+
+  if (commentsErr || logsErr) {
+    throw new Error(
+      `Unable to load moderation data: ${commentsErr?.message ?? logsErr?.message}`
+    );
+  }
 
   const rawComments = commentsRaw ?? [];
   const rawLogs = logsRaw ?? [];
@@ -448,7 +490,7 @@ export async function getAdminPostsForModeration(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("posts")
     .select(
       "*, chapter:chapters(id, slug, name, district), images:post_images(*)"
@@ -456,6 +498,10 @@ export async function getAdminPostsForModeration(
     .eq("status", statusFilter)
     .order("created_at", { ascending: statusFilter === "pending" })
     .limit(30);
+
+  if (error) {
+    throw new Error(`Unable to load moderation queue: ${error.message}`);
+  }
 
   const posts = (data ?? []) as Post[];
   if (posts.length === 0) return [];
@@ -551,25 +597,34 @@ export async function getAdminEventsAndRegistrations(
   let events: EventItem[] = [];
 
   if (viewerRole === "chapter_coordinator") {
-    const { data: chaptersData } = await supabase
+    const { data: chaptersData, error: chapErr } = await supabase
       .from("chapters")
       .select("*")
       .eq("coordinator_id", viewerId)
       .order("name", { ascending: true });
+    if (chapErr) {
+      throw new Error(`Unable to load coordinator chapters: ${chapErr.message}`);
+    }
     chapters = (chaptersData ?? []) as Chapter[];
     const ownedIds = chapters.map((c) => c.id);
     if (ownedIds.length === 0) {
       return { events: [], chapters: [], registrations: [] };
     }
-    const { data: eventsData } = await supabase
+    const { data: eventsData, error: evErr } = await supabase
       .from("events")
       .select("*, chapter:chapters(id, slug, name, district)")
       .in("chapter_id", ownedIds)
       .order("starts_at", { ascending: false })
       .limit(40);
+    if (evErr) {
+      throw new Error(`Unable to load chapter events: ${evErr.message}`);
+    }
     events = (eventsData ?? []) as EventItem[];
   } else {
-    const [{ data: chaptersData }, { data: eventsData }] = await Promise.all([
+    const [
+      { data: chaptersData, error: chapErr },
+      { data: eventsData, error: evErr },
+    ] = await Promise.all([
       supabase.from("chapters").select("*").order("name", { ascending: true }),
       supabase
         .from("events")
@@ -577,6 +632,11 @@ export async function getAdminEventsAndRegistrations(
         .order("starts_at", { ascending: false })
         .limit(40),
     ]);
+    if (chapErr || evErr) {
+      throw new Error(
+        `Unable to load events management data: ${chapErr?.message ?? evErr?.message}`
+      );
+    }
     chapters = (chaptersData ?? []) as Chapter[];
     events = (eventsData ?? []) as EventItem[];
   }
@@ -610,11 +670,15 @@ export async function getAdminResources(): Promise<ResourceItem[]> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("resources")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(50);
+
+  if (error) {
+    throw new Error(`Unable to load admin resources: ${error.message}`);
+  }
 
   return (data ?? []) as ResourceItem[];
 }
@@ -631,11 +695,15 @@ export async function getAdminReports(): Promise<
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("reports")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(50);
+
+  if (error) {
+    throw new Error(`Unable to load reports: ${error.message}`);
+  }
 
   const reports = (data ?? []) as ReportItem[];
   if (reports.length === 0) return [];

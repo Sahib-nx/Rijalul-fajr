@@ -1,18 +1,15 @@
 import React from "react";
-import { Navbar } from "@/components/layout/Navbar";
+import { NavbarLoader } from "@/components/layout/NavbarLoader";
 import { Footer } from "@/components/layout/Footer";
 import { CommunitySubnav } from "@/components/community/CommunitySubnav";
-import { getNavUserSummary } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
-export default async function MemberLayout({
+export default function MemberLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const navUser = await getNavUserSummary();
-
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -21,7 +18,7 @@ export default async function MemberLayout({
       >
         Skip to main content
       </a>
-      <Navbar user={navUser} />
+      <NavbarLoader />
       <CommunitySubnav />
       <main id="main-content" className="flex-1">
         {children}

@@ -54,6 +54,10 @@ export async function getCommunityFeed(params: {
         : Promise.resolve({ data: [] as { chapter_id: string }[] }),
     ]);
 
+    if (chapErr && !isDevPreviewEnabled()) {
+      throw new Error("Unable to load community chapters right now.");
+    }
+
     const joinedChapterIds = (membershipsRes.data ?? []).map(
       (m) => m.chapter_id as string
     );
@@ -140,6 +144,9 @@ export async function getCommunityFeed(params: {
 
       const { data: rawPosts, error: postErr } = await query;
       if (postErr) {
+        if (!isDevPreviewEnabled()) {
+          throw new Error(`Unable to load community feed: ${postErr.message}`);
+        }
         console.error("Error loading community feed:", postErr.message);
       }
 
@@ -314,8 +321,7 @@ export async function getUserNotifications(
     .limit(40);
 
   if (error) {
-    console.error("Error fetching notifications:", error.message);
-    return [];
+    throw new Error(`Unable to load notifications: ${error.message}`);
   }
 
   return (data ?? []) as NotificationItem[];
@@ -333,8 +339,7 @@ export async function getUserOwnPosts(userId: string): Promise<Post[]> {
     .limit(20);
 
   if (error) {
-    console.error("Error fetching user posts:", error.message);
-    return [];
+    throw new Error(`Unable to load your posts: ${error.message}`);
   }
 
   return (data ?? []) as unknown as Post[];
@@ -357,7 +362,7 @@ export async function getPostById(
       .maybeSingle();
 
     if (error) {
-      console.error("Error fetching post by id:", error.message);
+      throw new Error(`Unable to load post: ${error.message}`);
     }
 
     if (data) {

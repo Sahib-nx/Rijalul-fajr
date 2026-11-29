@@ -20,6 +20,15 @@ import {
   TextInput,
 } from "@/components/ui/FormFields";
 
+function toLocalDatetimeValue(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(
+    dt.getHours()
+  )}:${pad(dt.getMinutes())}`;
+}
+
 function slugify(value: string) {
   return value
     .toLowerCase()
@@ -78,7 +87,7 @@ export function EventsManager({
     setChapterId(ev.chapter_id ?? "");
     setSummary(ev.summary);
     setDescription(ev.description);
-    setStartsAt(ev.starts_at.slice(0, 16));
+    setStartsAt(toLocalDatetimeValue(ev.starts_at));
     setLocationSummary(ev.location_summary);
     setCoverImageUrl(ev.cover_image_url ?? "");
     setRegistrationRequired(ev.registration_required);
@@ -102,28 +111,36 @@ export function EventsManager({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await upsertEventAction({
-        id: editingId || undefined,
-        title,
-        slug: slug || slugify(title),
-        chapterId,
-        summary,
-        description,
-        startsAt,
-        locationSummary,
-        coverImageUrl,
-        registrationRequired,
-        status,
-      });
-      if (res.error) {
-        toast({ title: "Event error", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await upsertEventAction({
+          id: editingId || undefined,
+          title,
+          slug: slug || slugify(title),
+          chapterId,
+          summary,
+          description,
+          startsAt,
+          locationSummary,
+          coverImageUrl,
+          registrationRequired,
+          status,
+        });
+        if (res.error) {
+          toast({ title: "Event error", description: res.error, type: "error" });
+          return;
+        }
+        toast({
+          title: editingId ? "Event updated" : "Event saved",
+          type: "success",
+        });
+        resetForm();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to save event right now.",
+          type: "error",
+        });
       }
-      toast({
-        title: editingId ? "Event updated" : "Event saved",
-        type: "success",
-      });
-      resetForm();
     });
   }
 
@@ -140,7 +157,10 @@ export function EventsManager({
         method: "POST",
         body: fd,
       });
-      const json = (await res.json()) as { publicUrl?: string; error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        publicUrl?: string;
+        error?: string;
+      };
       if (!res.ok || !json.publicUrl) {
         throw new Error(json.error ?? "Cover upload failed.");
       }
@@ -162,36 +182,74 @@ export function EventsManager({
     nextStatus: "draft" | "published" | "cancelled"
   ) {
     startTransition(async () => {
-      const res = await toggleEventStatusAction(ev.id, nextStatus);
-      if (res.error) {
-        toast({ title: "Update failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await toggleEventStatusAction(ev.id, nextStatus);
+        if (res.error) {
+          toast({
+            title: "Update failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        toast({ title: `Event marked ${nextStatus}`, type: "success" });
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to update event status right now.",
+          type: "error",
+        });
       }
-      toast({ title: `Event marked ${nextStatus}`, type: "success" });
     });
   }
 
   function executeDeleteEvent(eventId: string) {
     startTransition(async () => {
-      const res = await deleteEventAction(eventId);
-      if (res.error) {
-        toast({ title: "Delete failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await deleteEventAction(eventId);
+        if (res.error) {
+          toast({
+            title: "Delete failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmDeleteEvent(null);
+        toast({ title: "Event deleted", type: "success" });
+      } catch {
+        setConfirmDeleteEvent(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to delete event right now.",
+          type: "error",
+        });
       }
-      setConfirmDeleteEvent(null);
-      toast({ title: "Event deleted", type: "success" });
     });
   }
 
   function executeDeleteRegistration(regId: string) {
     startTransition(async () => {
-      const res = await deleteEventRegistrationAction(regId);
-      if (res.error) {
-        toast({ title: "Remove failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await deleteEventRegistrationAction(regId);
+        if (res.error) {
+          toast({
+            title: "Remove failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmDeleteRegId(null);
+        toast({ title: "Registration removed", type: "success" });
+      } catch {
+        setConfirmDeleteRegId(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to remove registration right now.",
+          type: "error",
+        });
       }
-      setConfirmDeleteRegId(null);
-      toast({ title: "Registration removed", type: "success" });
     });
   }
 

@@ -2,7 +2,8 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireActiveMember } from "@/lib/auth/session";
-import { getActiveChapters } from "@/lib/data/public";
+import { getCachedAllActiveChapters } from "@/lib/data/public";
+import { DEV_PREVIEW_CHAPTERS, isDevPreviewEnabled } from "@/lib/data/dev-preview";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { signOutAction } from "@/app/auth/actions";
 import { ProfileSettingsForm } from "@/components/community/ProfileSettingsForm";
@@ -18,23 +19,32 @@ export const metadata: Metadata = {
 
 const REQUEST_STATUS_BADGE: Record<
   JoinRequestItem["status"],
-  { tone: "warning" | "sage" | "danger"; label: string }
+  { tone: "warning" | "success" | "danger"; label: string }
 > = {
   pending: { tone: "warning", label: "Pending Review" },
-  approved: { tone: "sage", label: "Approved" },
-  rejected: { tone: "danger", label: "Not Approved" },
+  approved: { tone: "success", label: "Approved" },
+  rejected: { tone: "danger", label: "Rejected" },
 };
 
 export default async function SettingsPage() {
   const session = await requireActiveMember("/settings");
-  const { chapters, isPreview } = await getActiveChapters({ pageSize: 100 });
-  const supabase = await createSupabaseServerClient();
+  const [{ chapters: liveChapters, hasError }, supabase] = await Promise.all([
+    getCachedAllActiveChapters(),
+    createSupabaseServerClient(),
+  ]);
+  const usePreview =
+    liveChapters.length === 0 && hasError && isDevPreviewEnabled();
+  const chapters = usePreview ? DEV_PREVIEW_CHAPTERS : liveChapters;
+  const isPreview = usePreview;
 
   let joinedSet = new Set<string>();
   let myRequests: JoinRequestItem[] = [];
 
   if (supabase) {
-    const [{ data: membershipRows }, { data: requestRows }] = await Promise.all([
+    const [
+      { data: membershipRows, error: memErr },
+      { data: requestRows, error: reqErr },
+    ] = await Promise.all([
       supabase
         .from("chapter_members")
         .select("chapter_id")
@@ -45,6 +55,12 @@ export default async function SettingsPage() {
         .eq("applicant_id", session.userId)
         .order("created_at", { ascending: false }),
     ]);
+
+    if (memErr || reqErr) {
+      throw new Error(
+        `Unable to load your settings: ${memErr?.message ?? reqErr?.message}`
+      );
+    }
 
     joinedSet = new Set(
       (membershipRows ?? []).map((r) => r.chapter_id as string)

@@ -7,6 +7,7 @@ import {
 import "./globals.css";
 import { MotionProvider } from "@/components/providers/MotionProvider";
 import { ToastProvider } from "@/components/providers/ToastProvider";
+import { NavigationProgress } from "@/components/layout/NavigationProgress";
 
 const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
@@ -75,6 +76,7 @@ export default function RootLayout({
       className={`${cormorant.variable} ${plusJakarta.variable} ${amiri.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#F3F1E8] text-[#17221E] font-sans">
+        <NavigationProgress />
         <MotionProvider>
           <ToastProvider>{children}</ToastProvider>
         </MotionProvider>

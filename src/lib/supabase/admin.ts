@@ -1,7 +1,15 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createTimedFetch } from "./fetch";
 
-export function createSupabaseAdminClient() {
+const adminTimedFetch = createTimedFetch(8000);
+let cachedAdminClient: SupabaseClient | null = null;
+
+export function createSupabaseAdminClient(): SupabaseClient {
+  if (cachedAdminClient) {
+    return cachedAdminClient;
+  }
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -11,10 +19,15 @@ export function createSupabaseAdminClient() {
     );
   }
 
-  return createClient(url, serviceKey, {
+  cachedAdminClient = createClient(url, serviceKey, {
+    global: {
+      fetch: adminTimedFetch,
+    },
     auth: {
       autoRefreshToken: false,
       persistSession: false,
     },
   });
+
+  return cachedAdminClient;
 }

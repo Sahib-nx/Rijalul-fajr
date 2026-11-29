@@ -125,38 +125,60 @@ export function ChaptersManager({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await upsertChapterAction({
-        id: editingId || undefined,
-        name,
-        slug: slug || slugify(name),
-        district,
-        area,
-        description,
-        approvedContact,
-        coordinatorId,
-        status,
-      });
-      if (res.error) {
-        toast({ title: "Save failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await upsertChapterAction({
+          id: editingId || undefined,
+          name,
+          slug: slug || slugify(name),
+          district,
+          area,
+          description,
+          approvedContact,
+          coordinatorId,
+          status,
+        });
+        if (res.error) {
+          toast({ title: "Save failed", description: res.error, type: "error" });
+          return;
+        }
+        toast({
+          title: editingId ? "Chapter updated" : "Chapter created",
+          type: "success",
+        });
+        resetForm();
+        router.refresh();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Could not save chapter right now. Please try again.",
+          type: "error",
+        });
       }
-      toast({
-        title: editingId ? "Chapter updated" : "Chapter created",
-        type: "success",
-      });
-      resetForm();
     });
   }
 
   function handleToggleStatus(ch: Chapter) {
     const nextStatus = ch.status === "active" ? "inactive" : "active";
     startTransition(async () => {
-      const res = await toggleChapterStatusAction(ch.id, nextStatus);
-      if (res.error) {
-        toast({ title: "Status update failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await toggleChapterStatusAction(ch.id, nextStatus);
+        if (res.error) {
+          toast({
+            title: "Status update failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        toast({ title: `Chapter marked ${nextStatus}`, type: "success" });
+        router.refresh();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to update chapter status.",
+          type: "error",
+        });
       }
-      toast({ title: `Chapter marked ${nextStatus}`, type: "success" });
     });
   }
 
@@ -164,28 +186,55 @@ export function ChaptersManager({
     e.preventDefault();
     if (!selectedChapterFilter || !memberToAdd) return;
     startTransition(async () => {
-      const res = await addChapterMemberAction(
-        selectedChapterFilter,
-        memberToAdd
-      );
-      if (res.error) {
-        toast({ title: "Could not add member", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await addChapterMemberAction(
+          selectedChapterFilter,
+          memberToAdd
+        );
+        if (res.error) {
+          toast({
+            title: "Could not add member",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setMemberToAdd("");
+        toast({ title: "Member added to chapter", type: "success" });
+        router.refresh();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to add member right now.",
+          type: "error",
+        });
       }
-      setMemberToAdd("");
-      toast({ title: "Member added to chapter", type: "success" });
     });
   }
 
   function handleRemoveMembership(row: AdminChapterMemberRow) {
     startTransition(async () => {
-      const res = await removeChapterMemberAction(row.id, row.chapter_id);
-      if (res.error) {
-        toast({ title: "Removal failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await removeChapterMemberAction(row.id, row.chapter_id);
+        if (res.error) {
+          toast({
+            title: "Removal failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmRemoveMembership(null);
+        toast({ title: "Member removed from chapter", type: "success" });
+        router.refresh();
+      } catch {
+        setConfirmRemoveMembership(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to remove chapter member right now.",
+          type: "error",
+        });
       }
-      setConfirmRemoveMembership(null);
-      toast({ title: "Member removed from chapter", type: "success" });
     });
   }
 
@@ -194,22 +243,34 @@ export function ChaptersManager({
     decision: "approved" | "rejected"
   ) {
     startTransition(async () => {
-      const res = await reviewJoinRequestAction(
-        requestId,
-        decision,
-        reviewNotes[requestId]
-      );
-      if (res.error) {
-        toast({ title: "Review failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await reviewJoinRequestAction(
+          requestId,
+          decision,
+          reviewNotes[requestId]
+        );
+        if (res.error) {
+          toast({
+            title: "Review failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        toast({
+          title: res.autoEnrolled
+            ? "Application approved & member enrolled"
+            : `Application ${decision}`,
+          type: "success",
+        });
+        router.refresh();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to submit application decision right now.",
+          type: "error",
+        });
       }
-      toast({
-        title: res.autoEnrolled
-          ? "Application approved & member enrolled"
-          : `Application ${decision}`,
-        type: "success",
-      });
-      router.refresh();
     });
   }
 
@@ -217,28 +278,58 @@ export function ChaptersManager({
     e.preventDefault();
     if (!selectedChapterFilter || !announcementText.trim()) return;
     startTransition(async () => {
-      const res = await publishChapterAnnouncementAction(
-        selectedChapterFilter,
-        announcementText
-      );
-      if (res.error) {
-        toast({ title: "Announcement failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await publishChapterAnnouncementAction(
+          selectedChapterFilter,
+          announcementText
+        );
+        if (res.error) {
+          toast({
+            title: "Announcement failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setAnnouncementText("");
+        toast({ title: "Chapter announcement published", type: "success" });
+        router.refresh();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to publish announcement right now.",
+          type: "error",
+        });
       }
-      setAnnouncementText("");
-      toast({ title: "Chapter announcement published", type: "success" });
     });
   }
 
   function handleRemoveAnnouncement(row: AdminAnnouncementRow) {
     startTransition(async () => {
-      const res = await removeChapterAnnouncementAction(row.id, row.chapter_id);
-      if (res.error) {
-        toast({ title: "Removal failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await removeChapterAnnouncementAction(
+          row.id,
+          row.chapter_id
+        );
+        if (res.error) {
+          toast({
+            title: "Removal failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmRemoveAnnouncement(null);
+        toast({ title: "Announcement removed", type: "success" });
+        router.refresh();
+      } catch {
+        setConfirmRemoveAnnouncement(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to remove announcement right now.",
+          type: "error",
+        });
       }
-      setConfirmRemoveAnnouncement(null);
-      toast({ title: "Announcement removed", type: "success" });
     });
   }
 

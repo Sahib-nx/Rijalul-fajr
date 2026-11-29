@@ -24,7 +24,7 @@ export default async function ChapterCommunityPage({
   const page = Math.max(1, Number(sp.page ?? 1) || 1);
   const session = await getSessionContext();
 
-  const { posts, hasMore, activeChapter, joinedChapterIds, isPreview } =
+  const { posts, hasMore, chapters, activeChapter, joinedChapterIds, isPreview } =
     await getCommunityFeed({
       filter: "latest",
       chapterSlug,
@@ -39,28 +39,25 @@ export default async function ChapterCommunityPage({
   const isJoined = joinedChapterIds.includes(activeChapter.id);
 
   let isPendingRequest = false;
-  let alreadyInChapterName: string | null = null;
+  const alreadyInChapterName =
+    !isJoined && joinedChapterIds.length > 0
+      ? chapters.find((c) => c.id === joinedChapterIds[0])?.name ?? null
+      : null;
+
   if (session && !isJoined) {
     const supabase = await createSupabaseServerClient();
     if (supabase) {
-      const [{ data: pendingReq }, otherChRes] = await Promise.all([
-        supabase
-          .from("join_requests")
-          .select("id")
-          .eq("applicant_id", session.userId)
-          .eq("chapter_id", activeChapter.id)
-          .eq("status", "pending")
-          .maybeSingle(),
-        joinedChapterIds.length > 0
-          ? supabase
-              .from("chapters")
-              .select("name")
-              .eq("id", joinedChapterIds[0])
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
-      ]);
+      const { data: pendingReq, error: reqErr } = await supabase
+        .from("join_requests")
+        .select("id")
+        .eq("applicant_id", session.userId)
+        .eq("chapter_id", activeChapter.id)
+        .eq("status", "pending")
+        .maybeSingle();
+      if (reqErr) {
+        console.error("Error checking chapter join request:", reqErr.message);
+      }
       isPendingRequest = Boolean(pendingReq);
-      alreadyInChapterName = (otherChRes.data?.name as string | undefined) ?? null;
     }
   }
 

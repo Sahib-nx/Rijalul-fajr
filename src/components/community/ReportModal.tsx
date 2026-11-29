@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useEffect, useState, useTransition } from "react";
 import { X, Flag } from "lucide-react";
 import { submitReportAction } from "@/app/(member)/actions";
 import { useToast } from "@/components/providers/ToastProvider";
@@ -23,28 +23,57 @@ export function ReportModal({
   const [details, setDetails] = useState("");
   const [pending, startTransition] = useTransition();
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !pending) {
+        setReasonCategory("child_safeguarding");
+        setDetails("");
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, pending, onClose]);
+
   if (!open) return null;
+
+  function handleSafeClose() {
+    if (pending) return;
+    setReasonCategory("child_safeguarding");
+    setDetails("");
+    onClose();
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await submitReportAction({
-        targetType,
-        targetId,
-        reasonCategory,
-        details,
-      });
-      if (res.error) {
-        toast({ title: "Report failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await submitReportAction({
+          targetType,
+          targetId,
+          reasonCategory,
+          details,
+        });
+        if (res.error) {
+          toast({ title: "Report failed", description: res.error, type: "error" });
+          return;
+        }
+        toast({
+          title: "Report submitted",
+          description: "Moderators will review this item promptly.",
+          type: "success",
+        });
+        setReasonCategory("child_safeguarding");
+        setDetails("");
+        onClose();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to submit report right now. Please try again.",
+          type: "error",
+        });
       }
-      toast({
-        title: "Report submitted",
-        description: "Moderators will review this item promptly.",
-        type: "success",
-      });
-      setDetails("");
-      onClose();
     });
   }
 
@@ -65,8 +94,9 @@ export function ReportModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-[#F3F1E8]"
+            disabled={pending}
+            onClick={handleSafeClose}
+            className="rounded-lg p-1.5 text-[#4D5E57] hover:bg-[#F3F1E8] disabled:opacity-40"
             aria-label="Close report dialog"
           >
             <X className="h-4 w-4" />
@@ -115,7 +145,12 @@ export function ReportModal({
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={pending}
+              onClick={handleSafeClose}
+            >
               Cancel
             </Button>
             <Button type="submit" variant="danger" loading={pending}>

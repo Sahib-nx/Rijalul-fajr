@@ -1,5 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { createTimedFetch } from "@/lib/supabase/fetch";
+
+const proxyTimedFetch = createTimedFetch(4500);
 
 const PROTECTED_MEMBER_PREFIXES = [
   "/community/create",
@@ -46,6 +49,9 @@ export async function proxy(request: NextRequest) {
   });
 
   const supabase = createServerClient(url, anonKey, {
+    global: {
+      fetch: proxyTimedFetch,
+    },
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -67,16 +73,37 @@ export async function proxy(request: NextRequest) {
   });
 
   let userId: string | null = null;
+  let transientAuthFailure = false;
   try {
     const {
       data: { user },
+      error,
     } = await supabase.auth.getUser();
     userId = user?.id ?? null;
-  } catch {
+    if (
+      !userId &&
+      error &&
+      (error.name === "AuthRetryableFetchError" ||
+        error.status === 0 ||
+        (error.status !== undefined && error.status >= 500))
+    ) {
+      transientAuthFailure = true;
+    }
+  } catch (err) {
     userId = null;
+    if (
+      err instanceof Error &&
+      (err.name === "TimeoutError" ||
+        err.name === "AbortError" ||
+        err.name === "AuthRetryableFetchError")
+    ) {
+      transientAuthFailure = true;
+    }
   }
 
-  if ((isAdminRoute || isMemberProtected) && !userId) {
+  // Only redirect on confirmed invalid/expired sessions; let Server Components +
+  // error boundaries handle transient upstream auth timeouts cleanly.
+  if ((isAdminRoute || isMemberProtected) && !userId && !transientAuthFailure) {
     const loginUrl = new URL("/auth/login", request.url);
     loginUrl.searchParams.set("redirectTo", pathname);
     return NextResponse.redirect(loginUrl);

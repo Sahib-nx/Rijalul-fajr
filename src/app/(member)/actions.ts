@@ -372,7 +372,13 @@ export async function toggleChapterMembershipAction(
     .maybeSingle();
 
   if (existing) {
-    await supabase.from("chapter_members").delete().eq("id", existing.id);
+    const { error: leaveErr } = await supabase
+      .from("chapter_members")
+      .delete()
+      .eq("id", existing.id);
+    if (leaveErr) {
+      return { error: leaveErr.message };
+    }
     revalidatePath("/community");
     revalidatePath("/settings");
     revalidatePath("/profile");
@@ -431,30 +437,42 @@ export async function updateProfileSettingsAction(
 
 export async function markNotificationReadAction(
   notificationId: string
-): Promise<void> {
+): Promise<{ error?: string }> {
   const session = await requireActiveMember("/notifications");
   const supabase = await createSupabaseServerClient();
-  if (!supabase) return;
+  if (!supabase) return { error: "Backend not configured." };
 
-  await supabase
+  const { error } = await supabase
     .from("notifications")
     .update({ is_read: true })
     .eq("id", notificationId)
     .eq("recipient_id", session.userId);
 
+  if (error) {
+    return { error: error.message };
+  }
+
   revalidatePath("/notifications");
+  return {};
 }
 
-export async function markAllNotificationsReadAction(): Promise<void> {
+export async function markAllNotificationsReadAction(): Promise<{
+  error?: string;
+}> {
   const session = await requireActiveMember("/notifications");
   const supabase = await createSupabaseServerClient();
-  if (!supabase) return;
+  if (!supabase) return { error: "Backend not configured." };
 
-  await supabase
+  const { error } = await supabase
     .from("notifications")
     .update({ is_read: true })
     .eq("recipient_id", session.userId)
     .eq("is_read", false);
 
+  if (error) {
+    return { error: error.message };
+  }
+
   revalidatePath("/notifications");
+  return {};
 }

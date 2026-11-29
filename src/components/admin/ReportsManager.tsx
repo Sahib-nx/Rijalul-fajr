@@ -39,18 +39,27 @@ export function ReportsManager({ reports }: { reports: EnrichedReport[] }) {
     removeTargetContent: boolean
   ) {
     startTransition(async () => {
-      const res = await resolveReportAction({
-        reportId,
-        status,
-        resolutionNote: notes[reportId] ?? "",
-        removeTargetContent,
-      });
-      if (res.error) {
-        toast({ title: "Error", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await resolveReportAction({
+          reportId,
+          status,
+          resolutionNote: notes[reportId] ?? "",
+          removeTargetContent,
+        });
+        if (res.error) {
+          toast({ title: "Error", description: res.error, type: "error" });
+          return;
+        }
+        setConfirmRemove(null);
+        toast({ title: `Report ${status}`, type: "success" });
+      } catch {
+        setConfirmRemove(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to resolve report right now.",
+          type: "error",
+        });
       }
-      setConfirmRemove(null);
-      toast({ title: `Report ${status}`, type: "success" });
     });
   }
 

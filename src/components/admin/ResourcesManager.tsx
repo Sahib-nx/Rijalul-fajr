@@ -73,27 +73,35 @@ export function ResourcesManager({ resources }: { resources: ResourceItem[] }) {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     startTransition(async () => {
-      const res = await upsertResourceAction({
-        id: editingId || undefined,
-        title,
-        slug: slug || slugify(title),
-        summary,
-        content,
-        resourceType,
-        externalUrl,
-        documentUrl,
-        sourceAttribution,
-        isPublished,
-      });
-      if (res.error) {
-        toast({ title: "Save failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await upsertResourceAction({
+          id: editingId || undefined,
+          title,
+          slug: slug || slugify(title),
+          summary,
+          content,
+          resourceType,
+          externalUrl,
+          documentUrl,
+          sourceAttribution,
+          isPublished,
+        });
+        if (res.error) {
+          toast({ title: "Save failed", description: res.error, type: "error" });
+          return;
+        }
+        toast({
+          title: editingId ? "Resource updated" : "Resource saved",
+          type: "success",
+        });
+        resetForm();
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to save resource right now.",
+          type: "error",
+        });
       }
-      toast({
-        title: editingId ? "Resource updated" : "Resource saved",
-        type: "success",
-      });
-      resetForm();
     });
   }
 
@@ -110,7 +118,10 @@ export function ResourcesManager({ resources }: { resources: ResourceItem[] }) {
         method: "POST",
         body: fd,
       });
-      const json = (await res.json()) as { publicUrl?: string; error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        publicUrl?: string;
+        error?: string;
+      };
       if (!res.ok || !json.publicUrl) {
         throw new Error(json.error ?? "Document upload failed.");
       }
@@ -129,27 +140,52 @@ export function ResourcesManager({ resources }: { resources: ResourceItem[] }) {
 
   function handleTogglePublish(r: ResourceItem) {
     startTransition(async () => {
-      const res = await toggleResourcePublishAction(r.id, !r.is_published);
-      if (res.error) {
-        toast({ title: "Update failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await toggleResourcePublishAction(r.id, !r.is_published);
+        if (res.error) {
+          toast({
+            title: "Update failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        toast({
+          title: r.is_published ? "Resource unpublished" : "Resource published",
+          type: "success",
+        });
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to update publish state right now.",
+          type: "error",
+        });
       }
-      toast({
-        title: r.is_published ? "Resource unpublished" : "Resource published",
-        type: "success",
-      });
     });
   }
 
   function executeDelete(resourceId: string) {
     startTransition(async () => {
-      const res = await deleteResourceAction(resourceId);
-      if (res.error) {
-        toast({ title: "Delete failed", description: res.error, type: "error" });
-        return;
+      try {
+        const res = await deleteResourceAction(resourceId);
+        if (res.error) {
+          toast({
+            title: "Delete failed",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setConfirmDelete(null);
+        toast({ title: "Resource deleted", type: "success" });
+      } catch {
+        setConfirmDelete(null);
+        toast({
+          title: "Connection error",
+          description: "Unable to delete resource right now.",
+          type: "error",
+        });
       }
-      setConfirmDelete(null);
-      toast({ title: "Resource deleted", type: "success" });
     });
   }
 

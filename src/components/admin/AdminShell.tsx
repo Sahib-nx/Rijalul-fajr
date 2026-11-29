@@ -115,7 +115,9 @@ export function AdminShell({
           className="flex lg:flex-col gap-1 overflow-x-auto p-3"
         >
           {visibleItems.map((item) => {
-            const active = pathname === item.href;
+            const active =
+              pathname === item.href ||
+              (item.href !== "/admin" && pathname.startsWith(`${item.href}/`));
             return (
               <Link
                 key={item.href}

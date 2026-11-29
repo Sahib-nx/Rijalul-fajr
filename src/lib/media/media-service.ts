@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const MEDIA_QUOTAS = {
-  MAX_IMAGES_PER_POST: 4,
+  MAX_IMAGES_PER_POST: 2,
   MAX_FILE_BYTES: 5 * 1024 * 1024, // 5 MB
   USER_TOTAL_BYTES_QUOTA: 50 * 1024 * 1024, // 50 MB per member
   GLOBAL_FREE_TIER_CAP_BYTES: 850 * 1024 * 1024, // 850 MB safety cap under 1 GB Supabase free tier

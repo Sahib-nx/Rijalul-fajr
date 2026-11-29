@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -23,7 +23,24 @@ const LOG_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
   minute: "2-digit",
 });
 
-export default async function AdminOverviewPage() {
+function AdminOverviewSkeleton() {
+  return (
+    <div className="space-y-8">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="h-28 animate-pulse rounded-2xl border border-[#183D32]/10 bg-white p-5"
+          />
+        ))}
+      </div>
+      <div className="h-28 animate-pulse rounded-2xl border border-[#183D32]/10 bg-white p-6" />
+      <div className="h-48 animate-pulse rounded-2xl border border-[#183D32]/10 bg-white p-6" />
+    </div>
+  );
+}
+
+async function AdminOverviewContent() {
   const { metrics, recentLogs } = await getAdminOverviewMetrics();
 
   const usedMb = (metrics.storageBytesUsed / (1024 * 1024)).toFixed(2);
@@ -76,16 +93,7 @@ export default async function AdminOverviewPage() {
   ];
 
   return (
-    <div className="space-y-8">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#C6A66A]">
-          Administration
-        </p>
-        <h1 className="mt-1 font-serif text-3xl font-semibold text-[#183D32]">
-          Platform Overview
-        </h1>
-      </div>
-
+    <>
       {/* KPI Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((card) => (
@@ -175,6 +183,25 @@ export default async function AdminOverviewPage() {
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+export default function AdminOverviewPage() {
+  return (
+    <div className="space-y-8">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#C6A66A]">
+          Administration
+        </p>
+        <h1 className="mt-1 font-serif text-3xl font-semibold text-[#183D32]">
+          Platform Overview
+        </h1>
+      </div>
+
+      <Suspense fallback={<AdminOverviewSkeleton />}>
+        <AdminOverviewContent />
+      </Suspense>
     </div>
   );
 }
