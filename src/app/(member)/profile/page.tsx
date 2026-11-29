@@ -16,6 +16,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { MEDIA_QUOTAS } from "@/lib/media/media-service";
 import { Badge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
+import { ChapterJoinButton } from "@/components/community/ChapterJoinButton";
 import { MemberSubmissionsList } from "@/components/community/MemberSubmissionsList";
 import type { Chapter } from "@/lib/types/database";
 
@@ -238,19 +239,27 @@ export default async function ProfilePage({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold text-[#183D32]">
-                    <Link
-                      href={`/chapters/${chapter.slug}`}
-                      className="underline underline-offset-4 hover:text-[#263B35]"
-                    >
-                      Chapter Page →
-                    </Link>
-                    <Link
-                      href={`/community/${chapter.slug}`}
-                      className="underline underline-offset-4 hover:text-[#263B35]"
-                    >
-                      Chapter Feed →
-                    </Link>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-wrap gap-3 text-xs font-semibold text-[#183D32]">
+                      <Link
+                        href={`/chapters/${chapter.slug}`}
+                        className="underline underline-offset-4 hover:text-[#263B35]"
+                      >
+                        Chapter Page →
+                      </Link>
+                      <Link
+                        href={`/community/${chapter.slug}`}
+                        className="underline underline-offset-4 hover:text-[#263B35]"
+                      >
+                        Chapter Feed →
+                      </Link>
+                    </div>
+                    {joinedAt !== null && (
+                      <ChapterJoinButton
+                        chapterId={chapter.id}
+                        initialJoined={true}
+                      />
+                    )}
                   </div>
                 </div>
               ))}

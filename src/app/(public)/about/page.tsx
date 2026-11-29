@@ -37,6 +37,8 @@ export default function AboutPage() {
             src="/images/about-masjid-courtyard.jpg"
             alt="Peaceful Kashmiri mosque courtyard at pre-dawn light"
             fill
+            sizes="(max-width: 1024px) 100vw, 960px"
+            priority
             className="object-cover"
           />
         </div>

@@ -2,6 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 import { getSessionContext } from "@/lib/auth/session";
 import { getActiveChapters } from "@/lib/data/public";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { JoinForm } from "@/components/public/JoinForm";
 import { ButtonLink } from "@/components/ui/Button";
 import type { JoinRequestType } from "@/lib/types/database";
@@ -35,6 +36,52 @@ export default async function JoinPage({
   const initialType = VALID_TYPES.includes(params.type as JoinRequestType)
     ? (params.type as JoinRequestType)
     : "general_member";
+
+  let existingChapterName: string | null = null;
+  let hasPendingChapterRequest = false;
+
+  if (session && !isPreview) {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const [{ data: memberships }, { data: pendingReqs }] = await Promise.all([
+        supabase
+          .from("chapter_members")
+          .select("chapter_id")
+          .eq("profile_id", session.userId)
+          .limit(1),
+        supabase
+          .from("join_requests")
+          .select("id")
+          .eq("applicant_id", session.userId)
+          .eq("request_type", "general_member")
+          .eq("status", "pending")
+          .limit(1),
+      ]);
+
+      const firstMembership = memberships?.[0]?.chapter_id as string | undefined;
+      if (firstMembership) {
+        const matched = chapters.find((c) => c.id === firstMembership);
+        if (matched) {
+          existingChapterName = matched.name;
+        } else {
+          const { data: ch } = await supabase
+            .from("chapters")
+            .select("name")
+            .eq("id", firstMembership)
+            .maybeSingle();
+          existingChapterName = (ch?.name as string | undefined) ?? "your current chapter";
+        }
+      }
+
+      hasPendingChapterRequest = (pendingReqs ?? []).length > 0;
+    }
+  }
+
+  const resolvedInitialType: JoinRequestType =
+    (Boolean(existingChapterName) || hasPendingChapterRequest) &&
+    initialType === "general_member"
+      ? "volunteer"
+      : initialType;
 
   const nextQuery = new URLSearchParams();
   if (params.type) nextQuery.set("type", params.type);
@@ -147,11 +194,13 @@ export default async function JoinPage({
               ) : (
                 <JoinForm
                   chapters={isPreview ? [] : chapters}
-                  initialType={initialType}
+                  initialType={resolvedInitialType}
                   initialChapterId={params.chapter ?? ""}
                   defaultName={session.profile.display_name}
                   defaultEmail={session.email ?? ""}
                   defaultDistrict={session.profile.district ?? ""}
+                  existingChapterName={existingChapterName}
+                  hasPendingChapterRequest={hasPendingChapterRequest}
                 />
               )}
             </div>

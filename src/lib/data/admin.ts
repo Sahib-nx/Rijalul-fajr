@@ -60,8 +60,7 @@ export async function getAdminOverviewMetrics(): Promise<{
 
   const [
     membersCount,
-    activeChaptersCount,
-    totalChaptersCount,
+    chaptersStatusRows,
     pendingPostsCount,
     upcomingEventsCount,
     pendingJoinCount,
@@ -69,28 +68,24 @@ export async function getAdminOverviewMetrics(): Promise<{
     storageRows,
     logsRows,
   ] = await Promise.all([
-    supabase.from("profiles").select("*", { count: "exact", head: true }),
-    supabase
-      .from("chapters")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "active"),
-    supabase.from("chapters").select("*", { count: "exact", head: true }),
+    supabase.from("profiles").select("id", { count: "exact", head: true }),
+    supabase.from("chapters").select("status"),
     supabase
       .from("posts")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .eq("status", "pending"),
     supabase
       .from("events")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .eq("status", "published")
       .gte("starts_at", nowIso),
     supabase
       .from("join_requests")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .eq("status", "pending"),
     supabase
       .from("reports")
-      .select("*", { count: "exact", head: true })
+      .select("id", { count: "exact", head: true })
       .in("status", ["open", "under_review"]),
     supabase.from("post_images").select("file_size_bytes"),
     supabase
@@ -99,6 +94,10 @@ export async function getAdminOverviewMetrics(): Promise<{
       .order("created_at", { ascending: false })
       .limit(10),
   ]);
+
+  const chapterList = chaptersStatusRows.data ?? [];
+  const totalChapters = chapterList.length;
+  const activeChapters = chapterList.filter((c) => c.status === "active").length;
 
   const storageBytesUsed = (storageRows.data ?? []).reduce(
     (sum, r) => sum + (Number(r.file_size_bytes) || 0),
@@ -122,8 +121,8 @@ export async function getAdminOverviewMetrics(): Promise<{
   return {
     metrics: {
       totalMembers: membersCount.count ?? 0,
-      activeChapters: activeChaptersCount.count ?? 0,
-      totalChapters: totalChaptersCount.count ?? 0,
+      activeChapters,
+      totalChapters,
       pendingPosts: pendingPostsCount.count ?? 0,
       upcomingEvents: upcomingEventsCount.count ?? 0,
       pendingJoinRequests: pendingJoinCount.count ?? 0,
@@ -235,28 +234,45 @@ export async function getAdminChaptersAndRequests(
 
   const isModOrAdmin = viewerRole === "moderator" || viewerRole === "super_admin";
 
-  const [{ data: chapters }, { data: coordinators }, { data: joinRequests }] =
-    await Promise.all([
-      chaptersQuery,
-      isModOrAdmin
-        ? supabase
-            .from("profiles")
-            .select("*")
-            .in("role", ["chapter_coordinator", "moderator", "super_admin"])
-            .eq("status", "active")
-            .order("display_name", { ascending: true })
-        : Promise.resolve({ data: [] }),
-      isModOrAdmin
-        ? supabase
-            .from("join_requests")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .limit(50)
-        : Promise.resolve({ data: [] }),
-    ]);
+  const [
+    { data: chapters },
+    { data: coordinators },
+    { data: joinRequests },
+    { data: activeMemberRows },
+  ] = await Promise.all([
+    chaptersQuery,
+    isModOrAdmin
+      ? supabase
+          .from("profiles")
+          .select("*")
+          .in("role", ["chapter_coordinator", "moderator", "super_admin"])
+          .eq("status", "active")
+          .order("display_name", { ascending: true })
+      : Promise.resolve({ data: [] }),
+    isModOrAdmin
+      ? supabase
+          .from("join_requests")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(50)
+      : Promise.resolve({ data: [] }),
+    viewerRole === "super_admin"
+      ? supabase
+          .from("profiles")
+          .select("id, display_name, district")
+          .eq("status", "active")
+          .order("display_name", { ascending: true })
+          .limit(100)
+      : Promise.resolve({ data: [] }),
+  ]);
 
   const chapterRows = (chapters ?? []) as Chapter[];
   const chapterIds = chapterRows.map((c) => c.id);
+  const activeMembers = (activeMemberRows ?? []) as Array<{
+    id: string;
+    display_name: string;
+    district: string | null;
+  }>;
 
   let chapterMembers: Array<{
     id: string;
@@ -267,13 +283,32 @@ export async function getAdminChaptersAndRequests(
     district: string | null;
   }> = [];
 
+  let announcements: Array<{
+    id: string;
+    chapter_id: string;
+    content: string;
+    status: string;
+    created_at: string;
+  }> = [];
+
   if (chapterIds.length > 0) {
-    const { data: cmRows } = await supabase
-      .from("chapter_members")
-      .select("id, chapter_id, profile_id, joined_at")
-      .in("chapter_id", chapterIds)
-      .order("joined_at", { ascending: false })
-      .limit(100);
+    const [{ data: cmRows }, { data: annRows }] = await Promise.all([
+      supabase
+        .from("chapter_members")
+        .select("id, chapter_id, profile_id, joined_at")
+        .in("chapter_id", chapterIds)
+        .order("joined_at", { ascending: false })
+        .limit(100),
+      supabase
+        .from("posts")
+        .select("id, chapter_id, content, status, created_at")
+        .in("chapter_id", chapterIds)
+        .eq("activity_category", "community_announcement")
+        .order("created_at", { ascending: false })
+        .limit(30),
+    ]);
+
+    announcements = (annRows ?? []) as typeof announcements;
 
     const rawCm = cmRows ?? [];
     const memberIds = [...new Set(rawCm.map((r) => r.profile_id as string))];
@@ -307,40 +342,6 @@ export async function getAdminChaptersAndRequests(
         profileMap.get(r.profile_id as string)?.display_name ?? "Member",
       district: profileMap.get(r.profile_id as string)?.district ?? null,
     }));
-  }
-
-  let activeMembers: Array<{
-    id: string;
-    display_name: string;
-    district: string | null;
-  }> = [];
-  if (viewerRole === "super_admin") {
-    const { data: memList } = await supabase
-      .from("profiles")
-      .select("id, display_name, district")
-      .eq("status", "active")
-      .order("display_name", { ascending: true })
-      .limit(100);
-    activeMembers = (memList ?? []) as typeof activeMembers;
-  }
-
-  let announcements: Array<{
-    id: string;
-    chapter_id: string;
-    content: string;
-    status: string;
-    created_at: string;
-  }> = [];
-
-  if (chapterIds.length > 0) {
-    const { data: annRows } = await supabase
-      .from("posts")
-      .select("id, chapter_id, content, status, created_at")
-      .in("chapter_id", chapterIds)
-      .eq("activity_category", "community_announcement")
-      .order("created_at", { ascending: false })
-      .limit(30);
-    announcements = (annRows ?? []) as typeof announcements;
   }
 
   return {
@@ -460,10 +461,24 @@ export async function getAdminPostsForModeration(
   if (posts.length === 0) return [];
 
   const authorIds = [...new Set(posts.map((p) => p.author_id))];
-  const { data: profiles } = await supabase
-    .from("profiles")
-    .select("id, display_name, avatar_url, district, role, is_minor_managed")
-    .in("id", authorIds);
+  const pendingPaths: string[] = [];
+  for (const post of posts) {
+    for (const img of post.images ?? []) {
+      if (img.storage_bucket === "community-media-pending") {
+        pendingPaths.push(img.storage_path, img.thumbnail_path);
+      }
+    }
+  }
+
+  const [{ data: profiles }, signedUrlMap] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, display_name, avatar_url, district, role, is_minor_managed")
+      .in("id", authorIds),
+    pendingPaths.length > 0 && hasSupabaseServiceRole()
+      ? mediaService.getSignedPreviewUrls(pendingPaths)
+      : Promise.resolve({} as Record<string, string>),
+  ]);
 
   const authorMap = new Map<string, PublicProfile>();
   for (const p of profiles ?? []) {
@@ -477,48 +492,39 @@ export async function getAdminPostsForModeration(
     });
   }
 
-  const resolvedPosts: Post[] = [];
-  for (const post of posts) {
-    const resolvedImages: PostImage[] = [];
-    for (const img of (post.images ?? [])
+  return posts.map((post) => {
+    const resolvedImages: PostImage[] = (post.images ?? [])
       .slice()
-      .sort((a, b) => a.display_order - b.display_order)) {
-      let resolvedUrl: string | undefined;
-      let resolvedThumb: string | undefined;
+      .sort((a, b) => a.display_order - b.display_order)
+      .map((img) => {
+        let resolvedUrl: string | undefined;
+        let resolvedThumb: string | undefined;
 
-      if (img.storage_bucket === "community-media-pending") {
-        if (hasSupabaseServiceRole()) {
-          resolvedUrl =
-            (await mediaService.getSignedPreviewUrl(img.storage_path)) ??
-            undefined;
-          resolvedThumb =
-            (await mediaService.getSignedPreviewUrl(img.thumbnail_path)) ??
-            undefined;
+        if (img.storage_bucket === "community-media-pending") {
+          resolvedUrl = signedUrlMap[img.storage_path];
+          resolvedThumb = signedUrlMap[img.thumbnail_path];
+        } else {
+          resolvedUrl = supabase.storage
+            .from("community-media-public")
+            .getPublicUrl(img.storage_path).data.publicUrl;
+          resolvedThumb = supabase.storage
+            .from("community-media-public")
+            .getPublicUrl(img.thumbnail_path).data.publicUrl;
         }
-      } else {
-        resolvedUrl = supabase.storage
-          .from("community-media-public")
-          .getPublicUrl(img.storage_path).data.publicUrl;
-        resolvedThumb = supabase.storage
-          .from("community-media-public")
-          .getPublicUrl(img.thumbnail_path).data.publicUrl;
-      }
 
-      resolvedImages.push({
-        ...img,
-        resolved_url: resolvedUrl,
-        resolved_thumbnail_url: resolvedThumb,
+        return {
+          ...img,
+          resolved_url: resolvedUrl,
+          resolved_thumbnail_url: resolvedThumb,
+        };
       });
-    }
 
-    resolvedPosts.push({
+    return {
       ...post,
       author: authorMap.get(post.author_id) ?? null,
       images: resolvedImages,
-    });
-  }
-
-  return resolvedPosts;
+    };
+  });
 }
 
 export async function getAdminEventsAndRegistrations(
@@ -541,34 +547,39 @@ export async function getAdminEventsAndRegistrations(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { events: [], chapters: [], registrations: [] };
 
-  let chaptersQuery = supabase
-    .from("chapters")
-    .select("*")
-    .order("name", { ascending: true });
+  let chapters: Chapter[] = [];
+  let events: EventItem[] = [];
 
   if (viewerRole === "chapter_coordinator") {
-    chaptersQuery = chaptersQuery.eq("coordinator_id", viewerId);
-  }
-
-  const { data: chaptersData } = await chaptersQuery;
-  const chapters = (chaptersData ?? []) as Chapter[];
-
-  let eventsQuery = supabase
-    .from("events")
-    .select("*, chapter:chapters(id, slug, name, district)")
-    .order("starts_at", { ascending: false })
-    .limit(40);
-
-  if (viewerRole === "chapter_coordinator") {
+    const { data: chaptersData } = await supabase
+      .from("chapters")
+      .select("*")
+      .eq("coordinator_id", viewerId)
+      .order("name", { ascending: true });
+    chapters = (chaptersData ?? []) as Chapter[];
     const ownedIds = chapters.map((c) => c.id);
     if (ownedIds.length === 0) {
       return { events: [], chapters: [], registrations: [] };
     }
-    eventsQuery = eventsQuery.in("chapter_id", ownedIds);
+    const { data: eventsData } = await supabase
+      .from("events")
+      .select("*, chapter:chapters(id, slug, name, district)")
+      .in("chapter_id", ownedIds)
+      .order("starts_at", { ascending: false })
+      .limit(40);
+    events = (eventsData ?? []) as EventItem[];
+  } else {
+    const [{ data: chaptersData }, { data: eventsData }] = await Promise.all([
+      supabase.from("chapters").select("*").order("name", { ascending: true }),
+      supabase
+        .from("events")
+        .select("*, chapter:chapters(id, slug, name, district)")
+        .order("starts_at", { ascending: false })
+        .limit(40),
+    ]);
+    chapters = (chaptersData ?? []) as Chapter[];
+    events = (eventsData ?? []) as EventItem[];
   }
-
-  const { data: eventsData } = await eventsQuery;
-  const events = (eventsData ?? []) as EventItem[];
   const eventIds = events.map((e) => e.id);
 
   let registrations: Array<{

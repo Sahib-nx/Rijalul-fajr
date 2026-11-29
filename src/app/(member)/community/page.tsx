@@ -28,8 +28,10 @@ export default async function CommunityFeedPage({
 }: {
   searchParams: Promise<{ tab?: string; category?: string; page?: string }>;
 }) {
-  const params = await searchParams;
-  const session = await getSessionContext();
+  const [params, session] = await Promise.all([
+    searchParams,
+    getSessionContext(),
+  ]);
 
   const tabParam = params.tab as FeedFilter | undefined;
   const activeTab: FeedFilter = TABS.some((t) => t.key === tabParam)

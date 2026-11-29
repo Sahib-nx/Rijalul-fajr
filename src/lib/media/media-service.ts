@@ -69,6 +69,10 @@ export interface MediaProvider {
     mimeType: AllowedMime;
   }): Promise<StoredPendingPair>;
   getSignedPreviewUrl(path: string, expiresInSeconds?: number): Promise<string | null>;
+  getSignedPreviewUrls(
+    paths: string[],
+    expiresInSeconds?: number
+  ): Promise<Record<string, string>>;
   promotePendingPairToPublic(
     storagePath: string,
     thumbnailPath: string
@@ -154,6 +158,29 @@ class SupabaseMediaProvider implements MediaProvider {
 
     if (error || !data) return null;
     return data.signedUrl;
+  }
+
+  async getSignedPreviewUrls(
+    paths: string[],
+    expiresInSeconds = 900
+  ): Promise<Record<string, string>> {
+    const uniquePaths = [...new Set(paths.filter(Boolean))];
+    if (uniquePaths.length === 0) return {};
+
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin.storage
+      .from(PENDING_BUCKET)
+      .createSignedUrls(uniquePaths, expiresInSeconds);
+
+    if (error || !data) return {};
+
+    const map: Record<string, string> = {};
+    for (const item of data) {
+      if (item.path && item.signedUrl) {
+        map[item.path] = item.signedUrl;
+      }
+    }
+    return map;
   }
 
   async promotePendingPairToPublic(

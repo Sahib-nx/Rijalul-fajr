@@ -8,6 +8,12 @@ import type { GalleryPhotoItem } from "@/lib/data/public";
 import { POST_CATEGORY_LABELS } from "@/lib/constants/post-categories";
 import { Badge } from "@/components/ui/Badge";
 
+const GALLERY_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
 export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
@@ -58,11 +64,7 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
                 </p>
               )}
               <p className="text-[10px] text-white/80">
-                {new Intl.DateTimeFormat("en-IN", {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                }).format(new Date(photo.publishedAt))}
+                {GALLERY_DATE_FORMATTER.format(new Date(photo.publishedAt))}
               </p>
             </div>
           </button>
@@ -129,6 +131,7 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
                 src={activePhoto.fullUrl}
                 alt="Approved community photograph"
                 fill
+                sizes="(max-width: 1024px) 100vw, 896px"
                 className="object-contain"
               />
             </div>
@@ -150,11 +153,7 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs text-[#4D5E57]">
                   <Calendar className="h-3.5 w-3.5 text-[#C6A66A]" />
-                  {new Intl.DateTimeFormat("en-IN", {
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric",
-                  }).format(new Date(activePhoto.publishedAt))}
+                  {GALLERY_DATE_FORMATTER.format(new Date(activePhoto.publishedAt))}
                 </span>
               </div>
 

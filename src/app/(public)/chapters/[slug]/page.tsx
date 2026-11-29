@@ -9,6 +9,7 @@ import { getChapterBySlug } from "@/lib/data/public";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { Badge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
+import { ChapterJoinButton } from "@/components/community/ChapterJoinButton";
 import { EventCard } from "@/components/public/EventCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DevPreviewBanner } from "@/components/ui/DevPreviewBanner";
@@ -43,17 +44,16 @@ export default async function ChapterDetailPage({
   const session = await getSessionContext();
 
   let isMember = false;
+  let otherChapterName: string | null = null;
   let hasPendingRequest = false;
   if (session && !isPreview) {
     const supabase = await createSupabaseServerClient();
     if (supabase) {
-      const [{ data: mem }, { data: pendingReq }] = await Promise.all([
+      const [{ data: memRows }, { data: pendingReq }] = await Promise.all([
         supabase
           .from("chapter_members")
-          .select("id")
-          .eq("chapter_id", chapter.id)
-          .eq("profile_id", session.userId)
-          .maybeSingle(),
+          .select("chapter_id")
+          .eq("profile_id", session.userId),
         supabase
           .from("join_requests")
           .select("id")
@@ -62,7 +62,16 @@ export default async function ChapterDetailPage({
           .eq("status", "pending")
           .maybeSingle(),
       ]);
-      isMember = Boolean(mem);
+      const memberIds = (memRows ?? []).map((r) => r.chapter_id as string);
+      isMember = memberIds.includes(chapter.id);
+      if (!isMember && memberIds.length > 0) {
+        const { data: otherCh } = await supabase
+          .from("chapters")
+          .select("name")
+          .eq("id", memberIds[0])
+          .maybeSingle();
+        otherChapterName = (otherCh?.name as string | undefined) ?? "another chapter";
+      }
       hasPendingRequest = Boolean(pendingReq);
     }
   }
@@ -115,7 +124,17 @@ export default async function ChapterDetailPage({
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
             {isMember ? (
-              <Badge tone="sage">You are a member of this chapter ✓</Badge>
+              <>
+                <Badge tone="sage">You are a member of this chapter ✓</Badge>
+                <ChapterJoinButton
+                  chapterId={chapter.id}
+                  initialJoined={true}
+                />
+              </>
+            ) : otherChapterName ? (
+              <ButtonLink href="/profile" variant="secondary">
+                Member of {otherChapterName} (Leave in Profile to Switch)
+              </ButtonLink>
             ) : hasPendingRequest ? (
               <ButtonLink href="/settings#applications" variant="secondary">
                 Application Pending Review

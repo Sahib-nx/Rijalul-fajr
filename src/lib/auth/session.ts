@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { Profile, UserRole } from "@/lib/types/database";
@@ -25,37 +26,48 @@ export function hasAtLeastRole(
   return ROLE_WEIGHT[userRole] >= ROLE_WEIGHT[requiredRole];
 }
 
-export async function getSessionContext(): Promise<SessionContext | null> {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return null;
+// Memoized per-request via React cache() so layout, page, and nested server
+// components share a single auth + profile + unread-count lookup.
+export const getSessionContext = cache(
+  async (): Promise<SessionContext | null> => {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return null;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    let user = null;
+    try {
+      const { data } = await supabase.auth.getUser();
+      user = data.user;
+    } catch {
+      return null;
+    }
 
-  if (!user) return null;
+    if (!user) return null;
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .single();
+    const [{ data: profile }, { count }] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select(
+          "id, display_name, avatar_url, bio, district, area, role, status, is_minor_managed, guardian_name, guardian_consent_confirmed, storage_bytes_used, created_at, updated_at"
+        )
+        .eq("id", user.id)
+        .single(),
+      supabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("recipient_id", user.id)
+        .eq("is_read", false),
+    ]);
 
-  if (!profile) return null;
+    if (!profile) return null;
 
-  const { count } = await supabase
-    .from("notifications")
-    .select("*", { count: "exact", head: true })
-    .eq("recipient_id", user.id)
-    .eq("is_read", false);
-
-  return {
-    userId: user.id,
-    email: user.email ?? null,
-    profile: profile as Profile,
-    unreadNotifications: count ?? 0,
-  };
-}
+    return {
+      userId: user.id,
+      email: user.email ?? null,
+      profile: profile as Profile,
+      unreadNotifications: count ?? 0,
+    };
+  }
+);
 
 export async function requireActiveMember(
   redirectTo = "/community"

@@ -27,7 +27,13 @@ import { ResourceCard } from "@/components/public/ResourceCard";
 import { FadeIn } from "@/components/providers/MotionProvider";
 import { Badge } from "@/components/ui/Badge";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+
+const HOME_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
 
 export default async function HomePage() {
   const { chapters, events, resources, posts, isPreview } =
@@ -57,6 +63,7 @@ export default async function HomePage() {
             src="/images/hero-kashmir-dawn.jpg"
             alt="A traditional Kashmiri wooden Masjid beside calm mountain waters at Fajr dawn"
             fill
+            sizes="100vw"
             priority
             className="object-cover object-center opacity-55"
           />
@@ -160,6 +167,8 @@ export default async function HomePage() {
                   src="/images/about-masjid-courtyard.jpg"
                   alt="Warm lantern glow in a carved cedar Kashmiri mosque courtyard before dawn"
                   fill
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  loading="lazy"
                   className="object-cover"
                 />
               </div>
@@ -341,6 +350,8 @@ export default async function HomePage() {
                               src={post.images[0].resolved_thumbnail_url}
                               alt="Approved community gathering"
                               fill
+                              sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                              loading="lazy"
                               className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                             />
                           </div>
@@ -349,11 +360,9 @@ export default async function HomePage() {
                     <div className="mt-4 pt-3 border-t border-[#183D32]/8 flex items-center justify-between text-xs text-[#4D5E57]">
                       <span>
                         {post.published_at
-                          ? new Intl.DateTimeFormat("en-IN", {
-                              day: "numeric",
-                              month: "short",
-                              year: "numeric",
-                            }).format(new Date(post.published_at))
+                          ? HOME_DATE_FORMATTER.format(
+                              new Date(post.published_at)
+                            )
                           : "Approved"}
                       </span>
                       <span className="font-medium text-[#183D32]">
@@ -477,6 +486,8 @@ export default async function HomePage() {
             src="/images/valley-masjid-mist.jpg"
             alt="Kashmir Valley mosque surrounded by chinar and cedar trees in dawn mist"
             fill
+            sizes="100vw"
+            loading="lazy"
             className="object-cover opacity-35"
           />
           <div className="absolute inset-0 bg-[#183D32]/75" />

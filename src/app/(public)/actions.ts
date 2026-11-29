@@ -62,20 +62,39 @@ export async function submitJoinRequestAction(
     };
   }
 
-  if (parsed.data.chapterId) {
-    const { data: existingMembership } = await supabase
-      .from("chapter_members")
-      .select("id")
-      .eq("chapter_id", parsed.data.chapterId)
-      .eq("profile_id", session.userId)
-      .maybeSingle();
+  if (parsed.data.requestType === "general_member") {
+    const [{ data: anyMembership }, { data: anyPendingGeneral }] =
+      await Promise.all([
+        supabase
+          .from("chapter_members")
+          .select("id")
+          .eq("profile_id", session.userId)
+          .limit(1),
+        supabase
+          .from("join_requests")
+          .select("id")
+          .eq("applicant_id", session.userId)
+          .eq("request_type", "general_member")
+          .eq("status", "pending")
+          .limit(1),
+      ]);
 
-    if (existingMembership) {
+    if ((anyMembership ?? []).length > 0) {
       return {
-        error: "You are already a member of this chapter. View your chapters in Settings.",
+        error:
+          "You are already a member of a chapter. You may join only one chapter at a time — leave your current chapter in Profile or Settings before applying to another.",
       };
     }
 
+    if ((anyPendingGeneral ?? []).length > 0) {
+      return {
+        error:
+          "You already have a pending chapter membership request. Check its status in Settings.",
+      };
+    }
+  }
+
+  if (parsed.data.chapterId) {
     const { data: existingPending } = await supabase
       .from("join_requests")
       .select("id")
@@ -114,6 +133,7 @@ export async function submitJoinRequestAction(
   }
 
   revalidatePath("/settings");
+  revalidatePath("/join");
   revalidatePath("/admin/chapters");
   revalidatePath("/admin");
 

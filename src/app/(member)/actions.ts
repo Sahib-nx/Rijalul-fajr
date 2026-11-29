@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
@@ -170,6 +170,9 @@ export async function deleteOwnPostAction(
 
   revalidatePath("/profile");
   revalidatePath("/community");
+  revalidatePath("/gallery");
+  updateTag("gallery");
+  updateTag("public-highlights");
   return {};
 }
 
@@ -372,7 +375,9 @@ export async function toggleChapterMembershipAction(
     await supabase.from("chapter_members").delete().eq("id", existing.id);
     revalidatePath("/community");
     revalidatePath("/settings");
+    revalidatePath("/profile");
     revalidatePath("/chapters");
+    revalidatePath("/join");
     return { joined: false };
   }
 

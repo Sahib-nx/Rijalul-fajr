@@ -27,6 +27,12 @@ import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ReportModal } from "./ReportModal";
 
+const POST_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
 export function PostCard({
   post,
   currentUserId,
@@ -71,21 +77,24 @@ export function PostCard({
     currentUserRole === "moderator" || currentUserRole === "super_admin";
 
   const publishedDate = post.published_at ?? post.created_at;
-  const formattedDate = new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(publishedDate));
+  const formattedDate = POST_DATE_FORMATTER.format(new Date(publishedDate));
 
   async function loadComments() {
     setLoadingComments(true);
     try {
       const res = await fetch(`/api/posts/${post.id}/comments`);
-      const json = (await res.json()) as { comments?: CommentItem[] };
+      const json = (await res.json()) as {
+        comments?: CommentItem[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to fetch comments");
+      }
       setComments(json.comments ?? []);
     } catch {
       toast({
         title: "Could not load comments",
+        description: "Please check your connection and try again.",
         type: "error",
       });
     } finally {
@@ -117,11 +126,21 @@ export function PostCard({
     setReactionCount(prevReacted ? Math.max(0, prevCount - 1) : prevCount + 1);
 
     startTransition(async () => {
-      const res = await toggleReactionAction(post.id);
-      if (res.error) {
+      try {
+        const res = await toggleReactionAction(post.id);
+        if (res.error) {
+          setReacted(prevReacted);
+          setReactionCount(prevCount);
+          toast({ title: res.error, type: "error" });
+        }
+      } catch {
         setReacted(prevReacted);
         setReactionCount(prevCount);
-        toast({ title: res.error, type: "error" });
+        toast({
+          title: "Connection error",
+          description: "Unable to save your reaction right now.",
+          type: "error",
+        });
       }
     });
   }
@@ -131,28 +150,40 @@ export function PostCard({
     const trimmed = commentInput.trim();
     if (!trimmed) return;
     startTransition(async () => {
-      const res = await addCommentAction(post.id, trimmed);
-      if (res.error) {
-        toast({ title: res.error, type: "error" });
-        return;
+      try {
+        const res = await addCommentAction(post.id, trimmed);
+        if (res.error) {
+          toast({ title: res.error, type: "error" });
+          return;
+        }
+        setCommentInput("");
+        setCommentCount((c) => c + 1);
+        await loadComments();
+      } catch {
+        toast({
+          title: "Could not post comment",
+          description: "Please check your connection and retry.",
+          type: "error",
+        });
       }
-      setCommentInput("");
-      setCommentCount((c) => c + 1);
-      await loadComments();
     });
   }
 
   function handleDeleteComment(commentId: string) {
     startTransition(async () => {
-      const res = await deleteCommentAction(commentId);
-      if (res.error) {
-        toast({ title: res.error, type: "error" });
-        return;
+      try {
+        const res = await deleteCommentAction(commentId);
+        if (res.error) {
+          toast({ title: res.error, type: "error" });
+          return;
+        }
+        setComments((prev) => prev.filter((c) => c.id !== commentId));
+        setCommentCount((c) => Math.max(0, c - 1));
+        setConfirmDeleteCommentId(null);
+        toast({ title: "Comment removed", type: "success" });
+      } catch {
+        toast({ title: "Failed to remove comment", type: "error" });
       }
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      setCommentCount((c) => Math.max(0, c - 1));
-      setConfirmDeleteCommentId(null);
-      toast({ title: "Comment removed", type: "success" });
     });
   }
 
@@ -160,16 +191,20 @@ export function PostCard({
     const trimmed = editingCommentText.trim();
     if (!trimmed) return;
     startTransition(async () => {
-      const res = await editCommentAction(commentId, trimmed);
-      if (res.error) {
-        toast({ title: res.error, type: "error" });
-        return;
+      try {
+        const res = await editCommentAction(commentId, trimmed);
+        if (res.error) {
+          toast({ title: res.error, type: "error" });
+          return;
+        }
+        setComments((prev) =>
+          prev.map((c) => (c.id === commentId ? { ...c, content: trimmed } : c))
+        );
+        setEditingCommentId(null);
+        toast({ title: "Comment updated", type: "success" });
+      } catch {
+        toast({ title: "Failed to update comment", type: "error" });
       }
-      setComments((prev) =>
-        prev.map((c) => (c.id === commentId ? { ...c, content: trimmed } : c))
-      );
-      setEditingCommentId(null);
-      toast({ title: "Comment updated", type: "success" });
     });
   }
 
@@ -518,6 +553,7 @@ export function PostCard({
               src={lightboxUrl}
               alt="Full-size community photograph"
               fill
+              sizes="(max-width: 1024px) 100vw, 896px"
               className="object-contain"
             />
           </div>

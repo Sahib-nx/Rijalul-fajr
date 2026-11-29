@@ -2,6 +2,7 @@
 
 import React, { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   submitJoinRequestAction,
   type PublicFormState,
@@ -28,6 +29,8 @@ export function JoinForm({
   defaultName = "",
   defaultEmail = "",
   defaultDistrict = "",
+  existingChapterName = null,
+  hasPendingChapterRequest = false,
 }: {
   chapters: Chapter[];
   initialType?: JoinRequestType;
@@ -35,12 +38,21 @@ export function JoinForm({
   defaultName?: string;
   defaultEmail?: string;
   defaultDistrict?: string;
+  existingChapterName?: string | null;
+  hasPendingChapterRequest?: boolean;
 }) {
+  const chapterJoinClosed = Boolean(existingChapterName) || hasPendingChapterRequest;
+  const safeInitialType =
+    chapterJoinClosed && initialType === "general_member"
+      ? "volunteer"
+      : initialType;
+
   const [state, action, pending] = useActionState(
     submitJoinRequestAction,
     initialState
   );
-  const [requestType, setRequestType] = useState<JoinRequestType>(initialType);
+  const router = useRouter();
+  const [requestType, setRequestType] = useState<JoinRequestType>(safeInitialType);
   const formRef = useRef<HTMLFormElement>(null);
   const { toast } = useToast();
 
@@ -48,10 +60,11 @@ export function JoinForm({
     if (state.success) {
       toast({ title: "Application submitted", description: state.success, type: "success" });
       formRef.current?.reset();
+      router.refresh();
     } else if (state.error) {
       toast({ title: "Please review your form", description: state.error, type: "error" });
     }
-  }, [state, toast]);
+  }, [state, toast, router]);
 
   return (
     <form ref={formRef} action={action} className="space-y-6">
@@ -78,6 +91,43 @@ export function JoinForm({
         </div>
       )}
 
+      {chapterJoinClosed && (
+        <div className="rounded-xl border border-[#C6A66A]/45 bg-[#F3F1E8] px-4 py-3 text-xs text-[#183D32] leading-relaxed space-y-1.5">
+          <p className="font-semibold">
+            {existingChapterName
+              ? `You are already a member of ${existingChapterName}.`
+              : "You already have a pending chapter membership request."}
+          </p>
+          <p className="text-[#4D5E57]">
+            Members can belong to only one chapter at a time, so local chapter
+            membership applications are currently closed for your account.{" "}
+            {existingChapterName ? (
+              <>
+                To switch chapters,{" "}
+                <Link
+                  href="/profile"
+                  className="font-semibold text-[#183D32] underline underline-offset-4"
+                >
+                  leave your current chapter in Profile
+                </Link>{" "}
+                first.{" "}
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/settings#applications"
+                  className="font-semibold text-[#183D32] underline underline-offset-4"
+                >
+                  View your request status in Settings
+                </Link>
+                .{" "}
+              </>
+            )}
+            Volunteer, Parent/Guardian, and New Chapter requests remain open below.
+          </p>
+        </div>
+      )}
+
       <div>
         <FieldLabel htmlFor="requestType" required>
           How would you like to participate?
@@ -88,8 +138,12 @@ export function JoinForm({
           value={requestType}
           onChange={(e) => setRequestType(e.target.value as JoinRequestType)}
         >
-          <option value="general_member">
-            General Membership — Connect with a local chapter
+          <option value="general_member" disabled={chapterJoinClosed}>
+            {existingChapterName
+              ? "General Membership — Unavailable (already in a chapter)"
+              : hasPendingChapterRequest
+              ? "General Membership — Unavailable (pending application active)"
+              : "General Membership — Connect with a local chapter"}
           </option>
           <option value="volunteer">
             Volunteer Interest — Help organise dawn gatherings

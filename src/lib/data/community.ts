@@ -14,11 +14,17 @@ import type {
   PublicProfile,
 } from "@/lib/types/database";
 import { POST_CATEGORY_LABELS } from "@/lib/constants/post-categories";
-import { hydratePublicPosts } from "@/lib/data/public";
+import {
+  getCachedAllActiveChapters,
+  hydratePublicPosts,
+  POST_IMAGE_COLUMNS,
+  PUBLIC_PROFILE_COLUMNS,
+} from "@/lib/data/public";
 
 export type FeedFilter = "for-you" | "latest" | "my-chapter" | "explore";
 
 const PAGE_SIZE = 10;
+const POST_FEED_COLUMNS = `id, author_id, chapter_id, content, activity_category, status, contains_minor_imagery, parental_consent_attested, moderation_reason, moderated_by, moderated_at, published_at, created_at, updated_at, chapter:chapters(id, slug, name, district), images:post_images(${POST_IMAGE_COLUMNS})`;
 
 export async function getCommunityFeed(params: {
   filter: FeedFilter;
@@ -38,28 +44,65 @@ export async function getCommunityFeed(params: {
   const supabase = await createSupabaseServerClient();
 
   if (supabase) {
-    const { data: chaptersData, error: chapErr } = await supabase
-      .from("chapters")
-      .select("*")
-      .eq("status", "active")
-      .order("district", { ascending: true })
-      .order("name", { ascending: true });
+    const [{ chapters, hasError: chapErr }, membershipsRes] = await Promise.all([
+      getCachedAllActiveChapters(),
+      params.viewerId
+        ? supabase
+            .from("chapter_members")
+            .select("chapter_id")
+            .eq("profile_id", params.viewerId)
+        : Promise.resolve({ data: [] as { chapter_id: string }[] }),
+    ]);
 
-    const chapters = !chapErr ? ((chaptersData ?? []) as Chapter[]) : [];
+    const joinedChapterIds = (membershipsRes.data ?? []).map(
+      (m) => m.chapter_id as string
+    );
 
-    let activeChapter: Chapter | null = null;
-    if (params.chapterSlug) {
-      activeChapter =
-        chapters.find((c) => c.slug === params.chapterSlug) ?? null;
+    const activeChapter = params.chapterSlug
+      ? chapters.find((c) => c.slug === params.chapterSlug) ?? null
+      : null;
+
+    if (params.chapterSlug && !activeChapter) {
+      if (isDevPreviewEnabled() && chapErr) {
+        // allow fallback below
+      } else {
+        return {
+          posts: [],
+          hasMore: false,
+          chapters,
+          activeChapter: null,
+          joinedChapterIds,
+          isPreview: false,
+        };
+      }
     }
 
-    let joinedChapterIds: string[] = [];
-    if (params.viewerId) {
-      const { data: memberships } = await supabase
-        .from("chapter_members")
-        .select("chapter_id")
-        .eq("profile_id", params.viewerId);
-      joinedChapterIds = (memberships ?? []).map((m) => m.chapter_id as string);
+    // Explore tab only renders the chapter directory — skip post/reaction/comment queries
+    if (params.filter === "explore" && !activeChapter) {
+      return {
+        posts: [],
+        hasMore: false,
+        chapters,
+        activeChapter: null,
+        joinedChapterIds,
+        isPreview: false,
+      };
+    }
+
+    // My Chapter requires joined chapters — short-circuit when viewer has none
+    if (
+      params.filter === "my-chapter" &&
+      !activeChapter &&
+      joinedChapterIds.length === 0
+    ) {
+      return {
+        posts: [],
+        hasMore: false,
+        chapters,
+        activeChapter: null,
+        joinedChapterIds,
+        isPreview: false,
+      };
     }
 
     if (chapters.length > 0 || (!chapErr && !params.chapterSlug)) {
@@ -67,9 +110,7 @@ export async function getCommunityFeed(params: {
 
       let query = supabase
         .from("posts")
-        .select(
-          "*, chapter:chapters(id, slug, name, district), images:post_images(*)"
-        )
+        .select(POST_FEED_COLUMNS)
         .eq("status", "approved")
         .order("published_at", { ascending: false })
         .range(offset, offset + PAGE_SIZE);
@@ -77,16 +118,6 @@ export async function getCommunityFeed(params: {
       if (activeChapter) {
         query = query.eq("chapter_id", activeChapter.id);
       } else if (params.filter === "my-chapter") {
-        if (joinedChapterIds.length === 0) {
-          return {
-            posts: [],
-            hasMore: false,
-            chapters,
-            activeChapter,
-            joinedChapterIds,
-            isPreview: false,
-          };
-        }
         query = query.in("chapter_id", joinedChapterIds);
       } else if (params.filter === "for-you" && joinedChapterIds.length > 0) {
         query = query.in("chapter_id", joinedChapterIds);
@@ -103,33 +134,37 @@ export async function getCommunityFeed(params: {
         }
       }
 
-      if (
-        params.category &&
-        params.category in POST_CATEGORY_LABELS
-      ) {
+      if (params.category && params.category in POST_CATEGORY_LABELS) {
         query = query.eq("activity_category", params.category as PostCategory);
       }
 
       const { data: rawPosts, error: postErr } = await query;
+      if (postErr) {
+        console.error("Error loading community feed:", postErr.message);
+      }
+
       if (!postErr && rawPosts && rawPosts.length > 0) {
-        const rows = rawPosts as Post[];
+        const rows = rawPosts as unknown as Post[];
         const hasMore = rows.length > PAGE_SIZE;
         const pagePosts = rows.slice(0, PAGE_SIZE);
-        const hydrated = await hydratePublicPosts(supabase, pagePosts);
+        const postIds = pagePosts.map((p) => p.id);
 
-        const postIds = hydrated.map((p) => p.id);
-        const [{ data: reactionsData }, { data: commentsData }] =
-          await Promise.all([
-            supabase
-              .from("reactions")
-              .select("post_id, profile_id")
-              .in("post_id", postIds),
-            supabase
-              .from("comments")
-              .select("post_id")
-              .in("post_id", postIds)
-              .eq("status", "approved"),
-          ]);
+        const [
+          hydrated,
+          { data: reactionsData },
+          { data: commentsData },
+        ] = await Promise.all([
+          hydratePublicPosts(supabase, pagePosts),
+          supabase
+            .from("reactions")
+            .select("post_id, profile_id")
+            .in("post_id", postIds),
+          supabase
+            .from("comments")
+            .select("post_id")
+            .in("post_id", postIds)
+            .eq("status", "approved"),
+        ]);
 
         const reactionCounts = new Map<string, number>();
         const viewerReacted = new Set<string>();
@@ -159,6 +194,17 @@ export async function getCommunityFeed(params: {
           isPreview: false,
         };
       }
+
+      if (!postErr) {
+        return {
+          posts: [],
+          hasMore: false,
+          chapters,
+          activeChapter,
+          joinedChapterIds,
+          isPreview: false,
+        };
+      }
     }
   }
 
@@ -181,7 +227,7 @@ export async function getCommunityFeed(params: {
 
     let previewPosts = activeChapter
       ? DEV_PREVIEW_POSTS.filter((p) => p.chapter_id === activeChapter.id)
-      : params.filter === "my-chapter"
+      : params.filter === "my-chapter" || params.filter === "explore"
       ? []
       : DEV_PREVIEW_POSTS;
 
@@ -211,17 +257,22 @@ export async function getCommunityFeed(params: {
   };
 }
 
-export async function getPostComments(postId: string): Promise<CommentItem[]> {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return [];
-
-  const { data } = await supabase
+async function fetchPostCommentsWithClient(
+  supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>,
+  postId: string
+): Promise<CommentItem[]> {
+  const { data, error } = await supabase
     .from("comments")
-    .select("*")
+    .select("id, post_id, author_id, content, status, created_at, updated_at")
     .eq("post_id", postId)
     .eq("status", "approved")
     .order("created_at", { ascending: true })
     .limit(50);
+
+  if (error) {
+    console.error("Error fetching post comments:", error.message);
+    return [];
+  }
 
   const items = (data ?? []) as CommentItem[];
   if (items.length === 0) return [];
@@ -229,7 +280,7 @@ export async function getPostComments(postId: string): Promise<CommentItem[]> {
   const authorIds = [...new Set(items.map((c) => c.author_id))];
   const { data: profiles } = await supabase
     .from("public_profiles")
-    .select("*")
+    .select(PUBLIC_PROFILE_COLUMNS)
     .in("id", authorIds);
 
   const map = new Map<string, PublicProfile>();
@@ -243,18 +294,29 @@ export async function getPostComments(postId: string): Promise<CommentItem[]> {
   }));
 }
 
+export async function getPostComments(postId: string): Promise<CommentItem[]> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return [];
+  return fetchPostCommentsWithClient(supabase, postId);
+}
+
 export async function getUserNotifications(
   userId: string
 ): Promise<NotificationItem[]> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("notifications")
-    .select("*")
+    .select("id, recipient_id, type, title, body, link_url, is_read, created_at")
     .eq("recipient_id", userId)
     .order("created_at", { ascending: false })
     .limit(40);
+
+  if (error) {
+    console.error("Error fetching notifications:", error.message);
+    return [];
+  }
 
   return (data ?? []) as NotificationItem[];
 }
@@ -263,16 +325,19 @@ export async function getUserOwnPosts(userId: string): Promise<Post[]> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("posts")
-    .select(
-      "*, chapter:chapters(id, slug, name, district), images:post_images(*)"
-    )
+    .select(POST_FEED_COLUMNS)
     .eq("author_id", userId)
     .order("created_at", { ascending: false })
     .limit(20);
 
-  return hydratePublicPosts(supabase, (data ?? []) as Post[]);
+  if (error) {
+    console.error("Error fetching user posts:", error.message);
+    return [];
+  }
+
+  return (data ?? []) as unknown as Post[];
 }
 
 export async function getPostById(
@@ -285,48 +350,50 @@ export async function getPostById(
 } | null> {
   const supabase = await createSupabaseServerClient();
   if (supabase) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("posts")
-      .select(
-        "*, chapter:chapters(id, slug, name, district), images:post_images(*)"
-      )
+      .select(POST_FEED_COLUMNS)
       .eq("id", postId)
       .maybeSingle();
 
-    if (data) {
-      const [hydrated] = await hydratePublicPosts(supabase, [data as Post]);
-      const [{ data: reactionsData }, comments] = await Promise.all([
-        supabase
-          .from("reactions")
-          .select("profile_id")
-          .eq("post_id", postId),
-        getPostComments(postId),
-      ]);
+    if (error) {
+      console.error("Error fetching post by id:", error.message);
+    }
 
-      return {
-        post: {
-          ...hydrated,
-          reaction_count: reactionsData?.length ?? 0,
-          comment_count: comments.length,
-          viewer_has_reacted: Boolean(
-            viewerId &&
-              (reactionsData ?? []).some((r) => r.profile_id === viewerId)
-          ),
-        },
-        comments,
-        isPreview: false,
-      };
+    if (data) {
+      const [hydratedList, { data: reactionsData }, comments] =
+        await Promise.all([
+          hydratePublicPosts(supabase, [data as unknown as Post]),
+          supabase
+            .from("reactions")
+            .select("profile_id")
+            .eq("post_id", postId),
+          fetchPostCommentsWithClient(supabase, postId),
+        ]);
+
+      const post = hydratedList[0];
+      if (post) {
+        return {
+          post: {
+            ...post,
+            reaction_count: (reactionsData ?? []).length,
+            comment_count: comments.length,
+            viewer_has_reacted: Boolean(
+              viewerId &&
+                (reactionsData ?? []).some((r) => r.profile_id === viewerId)
+            ),
+          },
+          comments,
+          isPreview: false,
+        };
+      }
     }
   }
 
   if (isDevPreviewEnabled()) {
-    const sample = DEV_PREVIEW_POSTS.find((p) => p.id === postId);
+    const sample = DEV_PREVIEW_POSTS.find((p) => p.id === postId) ?? null;
     if (sample) {
-      return {
-        post: sample,
-        comments: [],
-        isPreview: true,
-      };
+      return { post: sample, comments: [], isPreview: true };
     }
   }
 

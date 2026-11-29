@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
 import { Menu, X, Sunrise, User, ShieldCheck, Bell } from "lucide-react";
 
 export interface NavUserSummary {
@@ -139,16 +138,9 @@ export function Navbar({ user }: { user?: NavUserSummary | null }) {
       </div>
 
       {/* Mobile Drawer */}
-      <AnimatePresence>
-        {mobileOpen && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.22 }}
-            className="overflow-hidden border-t border-[#183D32]/10 bg-[#F3F1E8] lg:hidden"
-          >
-            <div className="space-y-1 px-4 py-4">
+      {mobileOpen && (
+        <div className="overflow-hidden border-t border-[#183D32]/10 bg-[#F3F1E8] lg:hidden motion-safe:animate-[fadeSlideUp_0.18s_ease-out_both]">
+          <div className="space-y-1 px-4 py-4">
               {publicLinks.map((link) => {
                 const active =
                   pathname === link.href || pathname.startsWith(`${link.href}/`);
@@ -220,9 +212,8 @@ export function Navbar({ user }: { user?: NavUserSummary | null }) {
                 )}
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </header>
   );
 }

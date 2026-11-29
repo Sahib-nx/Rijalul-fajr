@@ -8,9 +8,32 @@ const PROTECTED_MEMBER_PREFIXES = [
   "/settings",
 ];
 
+function hasSupabaseAuthCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-") && cookie.value.length > 0);
+}
+
 export async function proxy(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const pathname = request.nextUrl.pathname;
+
+  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isMemberProtected = PROTECTED_MEMBER_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+
+  // Fast path: visitors without a Supabase session cookie skip remote auth
+  // calls on public routes, and protected routes redirect immediately.
+  if (!hasSupabaseAuthCookie(request)) {
+    if (isAdminRoute || isMemberProtected) {
+      const loginUrl = new URL("/auth/login", request.url);
+      loginUrl.searchParams.set("redirectTo", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+    return NextResponse.next();
+  }
 
   if (!url || !anonKey) {
     return NextResponse.next();
@@ -43,18 +66,17 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let userId: string | null = null;
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    userId = user?.id ?? null;
+  } catch {
+    userId = null;
+  }
 
-  const pathname = request.nextUrl.pathname;
-
-  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
-  const isMemberProtected = PROTECTED_MEMBER_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  );
-
-  if ((isAdminRoute || isMemberProtected) && !user) {
+  if ((isAdminRoute || isMemberProtected) && !userId) {
     const loginUrl = new URL("/auth/login", request.url);
     loginUrl.searchParams.set("redirectTo", pathname);
     return NextResponse.redirect(loginUrl);

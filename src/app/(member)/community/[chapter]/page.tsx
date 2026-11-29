@@ -39,17 +39,28 @@ export default async function ChapterCommunityPage({
   const isJoined = joinedChapterIds.includes(activeChapter.id);
 
   let isPendingRequest = false;
+  let alreadyInChapterName: string | null = null;
   if (session && !isJoined) {
     const supabase = await createSupabaseServerClient();
     if (supabase) {
-      const { data: pendingReq } = await supabase
-        .from("join_requests")
-        .select("id")
-        .eq("applicant_id", session.userId)
-        .eq("chapter_id", activeChapter.id)
-        .eq("status", "pending")
-        .maybeSingle();
+      const [{ data: pendingReq }, otherChRes] = await Promise.all([
+        supabase
+          .from("join_requests")
+          .select("id")
+          .eq("applicant_id", session.userId)
+          .eq("chapter_id", activeChapter.id)
+          .eq("status", "pending")
+          .maybeSingle(),
+        joinedChapterIds.length > 0
+          ? supabase
+              .from("chapters")
+              .select("name")
+              .eq("id", joinedChapterIds[0])
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
       isPendingRequest = Boolean(pendingReq);
+      alreadyInChapterName = (otherChRes.data?.name as string | undefined) ?? null;
     }
   }
 
@@ -83,6 +94,7 @@ export default async function ChapterCommunityPage({
                 chapterId={activeChapter.id}
                 initialJoined={isJoined}
                 isPending={isPendingRequest}
+                alreadyInChapterName={alreadyInChapterName}
               />
             ) : (
               <ButtonLink

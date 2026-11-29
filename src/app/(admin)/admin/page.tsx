@@ -16,15 +16,25 @@ export const metadata: Metadata = {
   title: "Administration Overview",
 };
 
+const LOG_DATE_FORMATTER = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export default async function AdminOverviewPage() {
   const { metrics, recentLogs } = await getAdminOverviewMetrics();
 
   const usedMb = (metrics.storageBytesUsed / (1024 * 1024)).toFixed(2);
   const capMb = (metrics.storageCapBytes / (1024 * 1024)).toFixed(0);
-  const storagePercent = Math.min(
-    100,
-    Math.round((metrics.storageBytesUsed / metrics.storageCapBytes) * 100)
-  );
+  const storagePercent =
+    metrics.storageCapBytes > 0
+      ? Math.min(
+          100,
+          Math.round((metrics.storageBytesUsed / metrics.storageCapBytes) * 100)
+        )
+      : 0;
 
   const cards = [
     {
@@ -158,12 +168,7 @@ export default async function AdminOverviewPage() {
                   )}
                 </div>
                 <span className="text-[#4D5E57]">
-                  {new Intl.DateTimeFormat("en-IN", {
-                    day: "numeric",
-                    month: "short",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }).format(new Date(log.created_at))}
+                  {LOG_DATE_FORMATTER.format(new Date(log.created_at))}
                 </span>
               </div>
             ))}

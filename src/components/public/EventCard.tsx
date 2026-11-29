@@ -26,9 +26,9 @@ export function EventCard({
   return (
     <Link
       href={`/events/${event.slug}`}
-      className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#183D32]/10 bg-white shadow-[0_2px_16px_-4px_rgba(24,61,50,0.06)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C6A66A]/60 hover:shadow-[0_10px_28px_-8px_rgba(24,61,50,0.12)]"
+      className="group flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-[#183D32]/10 bg-white shadow-[0_2px_16px_-4px_rgba(24,61,50,0.06)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C6A66A]/60 hover:shadow-[0_10px_28px_-8px_rgba(24,61,50,0.12)]"
     >
-      <div>
+      <div className="min-w-0">
         {event.cover_image_url && (
           <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#F3F1E8]">
             <Image
@@ -51,10 +51,10 @@ export function EventCard({
             )}
           </div>
 
-          <h3 className="mt-4 font-serif text-2xl font-semibold text-[#183D32]">
+          <h3 className="mt-4 break-words font-serif text-2xl font-semibold text-[#183D32]">
             {event.title}
           </h3>
-          <p className="mt-2 line-clamp-2 text-sm text-[#4D5E57] leading-relaxed">
+          <p className="mt-2 line-clamp-2 break-words [overflow-wrap:anywhere] text-sm text-[#4D5E57] leading-relaxed">
             {event.summary}
           </p>
 

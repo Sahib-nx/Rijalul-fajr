@@ -48,8 +48,8 @@ export function ResourceCard({ resource }: { resource: ResourceItem }) {
   const meta = TYPE_META[resource.resource_type] ?? TYPE_META.article;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-[#183D32]/10 bg-white p-6 shadow-[0_2px_16px_-4px_rgba(24,61,50,0.06)]">
-      <div>
+    <article className="flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-[#183D32]/10 bg-white p-6 shadow-[0_2px_16px_-4px_rgba(24,61,50,0.06)]">
+      <div className="min-w-0">
         <div className="flex items-center justify-between gap-2">
           <Badge tone="sage">
             {meta.icon}
@@ -62,15 +62,15 @@ export function ResourceCard({ resource }: { resource: ResourceItem }) {
           )}
         </div>
 
-        <h3 className="mt-4 font-serif text-2xl font-semibold text-[#183D32]">
+        <h3 className="mt-4 break-words font-serif text-2xl font-semibold text-[#183D32]">
           {resource.title}
         </h3>
-        <p className="mt-2 text-sm text-[#4D5E57] leading-relaxed">
+        <p className="mt-2 break-words [overflow-wrap:anywhere] text-sm text-[#4D5E57] leading-relaxed">
           {resource.summary}
         </p>
 
         {resource.content && (
-          <div className="mt-4 rounded-xl bg-[#F3F1E8]/75 p-4 text-sm text-[#263B35] leading-relaxed whitespace-pre-line">
+          <div className="mt-4 break-words [overflow-wrap:anywhere] rounded-xl bg-[#F3F1E8]/75 p-4 text-sm text-[#263B35] leading-relaxed whitespace-pre-line">
             {resource.content}
           </div>
         )}
