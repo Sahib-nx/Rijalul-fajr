@@ -115,7 +115,7 @@ export default async function ChapterDetailPage({
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
             {isMember ? (
-              <Badge tone="sage">Chapter Member ✓</Badge>
+              <Badge tone="sage">You are a member of this chapter ✓</Badge>
             ) : hasPendingRequest ? (
               <ButtonLink href="/settings#applications" variant="secondary">
                 Application Pending Review

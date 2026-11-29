@@ -245,7 +245,7 @@ export async function addCommentAction(
         type: "new_comment",
         title: "New comment on your community reflection",
         body: `${session.profile.display_name} commented on your post.`,
-        link_url: "/community",
+        link_url: `/community/post/${parsed.data.postId}`,
       });
     }
   }

@@ -214,7 +214,8 @@ async function runLiveWorkflowTest() {
     const has0007 = !col0007Err;
 
     if (has0007) {
-      const { error: anonJoinReqErr } = await anonClient.from("join_requests").insert({
+      const visitorClient = createClient(url, anonKey);
+      const { error: anonJoinReqErr } = await visitorClient.from("join_requests").insert({
         request_type: "general_member",
         applicant_name: "Anon User",
         email: "anon@example.org",

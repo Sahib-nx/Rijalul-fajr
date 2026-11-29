@@ -9,7 +9,20 @@ import {
   markNotificationReadAction,
 } from "@/app/(member)/actions";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+
+const TYPE_LABELS: Record<
+  NotificationItem["type"],
+  { label: string; tone: "gold" | "sage" | "forest" | "neutral" }
+> = {
+  event_update: { label: "Event", tone: "gold" },
+  chapter_announcement: { label: "Chapter Announcement", tone: "forest" },
+  post_approved: { label: "Post Approved", tone: "sage" },
+  post_rejected: { label: "Moderation Update", tone: "neutral" },
+  new_comment: { label: "Comment", tone: "sage" },
+  system: { label: "Update", tone: "neutral" },
+};
 
 export function NotificationsList({
   notifications,
@@ -62,6 +75,12 @@ export function NotificationsList({
           >
             <div className="flex items-start justify-between gap-4">
               <div>
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                  <Badge tone={TYPE_LABELS[n.type]?.tone ?? "neutral"}>
+                    {TYPE_LABELS[n.type]?.label ?? "Update"}
+                  </Badge>
+                  {!n.is_read && <Badge tone="gold">Unread</Badge>}
+                </div>
                 <p className="text-sm font-semibold text-[#183D32]">
                   {n.title}
                 </p>

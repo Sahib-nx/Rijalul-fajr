@@ -4,7 +4,13 @@ import { MapPin, ArrowUpRight } from "lucide-react";
 import type { Chapter } from "@/lib/types/database";
 import { Badge } from "@/components/ui/Badge";
 
-export function ChapterCard({ chapter }: { chapter: Chapter }) {
+export function ChapterCard({
+  chapter,
+  isJoined = false,
+}: {
+  chapter: Chapter;
+  isJoined?: boolean;
+}) {
   return (
     <Link
       href={`/chapters/${chapter.slug}`}
@@ -12,7 +18,10 @@ export function ChapterCard({ chapter }: { chapter: Chapter }) {
     >
       <div>
         <div className="flex items-center justify-between gap-2">
-          <Badge tone="sage">{chapter.district}</Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="sage">{chapter.district}</Badge>
+            {isJoined && <Badge tone="gold">Joined ✓</Badge>}
+          </div>
           <ArrowUpRight className="h-4 w-4 text-[#4D5E57] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#183D32]" />
         </div>
         <h3 className="mt-4 font-serif text-2xl font-semibold text-[#183D32] group-hover:text-[#263B35]">

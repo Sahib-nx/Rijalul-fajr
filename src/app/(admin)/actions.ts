@@ -14,6 +14,7 @@ import { mediaService, PUBLIC_BUCKET } from "@/lib/media/media-service";
 import type {
   AccountStatus,
   JoinRequestStatus,
+  NotificationType,
   PostImage,
   ReportStatus,
   UserRole,
@@ -37,6 +38,197 @@ async function writeModerationLog(params: {
     reason: params.reason ?? null,
     metadata: params.metadata ?? {},
   });
+}
+
+async function sendNotifications(params: {
+  recipientIds: string[];
+  type: NotificationType;
+  title: string;
+  body: string;
+  linkUrl?: string | null;
+}) {
+  if (!hasSupabaseServiceRole()) return;
+  const uniqueIds = [...new Set(params.recipientIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return;
+
+  try {
+    const admin = createSupabaseAdminClient();
+    const rows = uniqueIds.map((recipientId) => ({
+      recipient_id: recipientId,
+      type: params.type,
+      title: params.title,
+      body: params.body,
+      link_url: params.linkUrl ?? null,
+    }));
+
+    const chunkSize = 200;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      await admin.from("notifications").insert(rows.slice(i, i + chunkSize));
+    }
+  } catch (err) {
+    console.error("Failed to dispatch notifications:", err);
+  }
+}
+
+async function notifyEventLifecycle(params: {
+  eventId: string;
+  slug: string;
+  title: string;
+  startsAt: string;
+  locationSummary: string;
+  chapterId?: string | null;
+  actorId: string;
+  mode: "published" | "updated" | "cancelled";
+}) {
+  if (!hasSupabaseServiceRole()) return;
+  try {
+    const admin = createSupabaseAdminClient();
+    let chapterLabel = "";
+    if (params.chapterId) {
+      const { data: chap } = await admin
+        .from("chapters")
+        .select("name")
+        .eq("id", params.chapterId)
+        .maybeSingle();
+      if (chap?.name) {
+        chapterLabel = ` · ${chap.name as string}`;
+      }
+    }
+
+    const formattedDate = new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "Asia/Kolkata",
+    }).format(new Date(params.startsAt));
+
+    if (params.mode === "published") {
+      const { data: activeProfiles } = await admin
+        .from("profiles")
+        .select("id")
+        .eq("status", "active");
+
+      const recipientIds = (activeProfiles ?? [])
+        .map((p) => p.id as string)
+        .filter((id) => id !== params.actorId);
+
+      await sendNotifications({
+        recipientIds,
+        type: "event_update",
+        title: `New event: ${params.title}`,
+        body: `${formattedDate} · ${params.locationSummary}${chapterLabel}`,
+        linkUrl: `/events/${params.slug}`,
+      });
+    } else {
+      const [{ data: registrations }, { data: chapterMembers }, { data: activeProfiles }] =
+        await Promise.all([
+          admin
+            .from("event_registrations")
+            .select("profile_id")
+            .eq("event_id", params.eventId)
+            .not("profile_id", "is", null),
+          params.chapterId
+            ? admin
+                .from("chapter_members")
+                .select("profile_id")
+                .eq("chapter_id", params.chapterId)
+            : Promise.resolve({ data: [] }),
+          !params.chapterId
+            ? admin.from("profiles").select("id").eq("status", "active")
+            : Promise.resolve({ data: [] }),
+        ]);
+
+      const recipientIds = [
+        ...(registrations ?? []).map((r) => r.profile_id as string),
+        ...(chapterMembers ?? []).map((m) => m.profile_id as string),
+        ...(activeProfiles ?? []).map((p) => p.id as string),
+      ].filter((id) => id !== params.actorId);
+
+      await sendNotifications({
+        recipientIds,
+        type: "event_update",
+        title:
+          params.mode === "cancelled"
+            ? `Event cancelled: ${params.title}`
+            : `Event schedule updated: ${params.title}`,
+        body:
+          params.mode === "cancelled"
+            ? `Scheduled for ${formattedDate} at ${params.locationSummary}${chapterLabel} has been cancelled.`
+            : `Updated details: ${formattedDate} · ${params.locationSummary}${chapterLabel}.`,
+        linkUrl: `/events/${params.slug}`,
+      });
+    }
+  } catch (err) {
+    console.error("Failed to send event notification:", err);
+  }
+}
+
+async function notifyPublishedResource(params: {
+  title: string;
+  summary: string;
+  resourceType: string;
+  actorId: string;
+}) {
+  if (!hasSupabaseServiceRole()) return;
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data: activeProfiles } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("status", "active");
+
+    const recipientIds = (activeProfiles ?? [])
+      .map((p) => p.id as string)
+      .filter((id) => id !== params.actorId);
+
+    const typeLabel = params.resourceType.replace(/_/g, " ");
+    const shortSummary =
+      params.summary.length > 130
+        ? `${params.summary.slice(0, 127)}...`
+        : params.summary;
+
+    await sendNotifications({
+      recipientIds,
+      type: "system",
+      title: `New resource: ${params.title}`,
+      body: `${typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1)} — ${shortSummary}`,
+      linkUrl: `/resources?type=${encodeURIComponent(params.resourceType)}`,
+    });
+  } catch (err) {
+    console.error("Failed to send resource notification:", err);
+  }
+}
+
+async function notifyNewActiveChapter(params: {
+  name: string;
+  slug: string;
+  district: string;
+  area: string;
+  actorId: string;
+}) {
+  if (!hasSupabaseServiceRole()) return;
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data: activeProfiles } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("status", "active");
+
+    const recipientIds = (activeProfiles ?? [])
+      .map((p) => p.id as string)
+      .filter((id) => id !== params.actorId);
+
+    await sendNotifications({
+      recipientIds,
+      type: "chapter_announcement",
+      title: `New chapter opened: ${params.name}`,
+      body: `A local chapter is now active in ${params.area}, ${params.district}.`,
+      linkUrl: `/chapters/${params.slug}`,
+    });
+  } catch (err) {
+    console.error("Failed to send chapter notification:", err);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -70,7 +262,18 @@ export async function updateMemberRoleAction(
     metadata: { newRole },
   });
 
+  if (memberId !== session.userId) {
+    await sendNotifications({
+      recipientIds: [memberId],
+      type: "system",
+      title: "Account role updated",
+      body: `Your community role has been updated to ${newRole.replace("_", " ")}.`,
+      linkUrl: "/profile",
+    });
+  }
+
   revalidatePath("/admin/members");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -103,7 +306,18 @@ export async function updateMemberStatusAction(
     reason,
   });
 
+  if (newStatus === "active" && memberId !== session.userId) {
+    await sendNotifications({
+      recipientIds: [memberId],
+      type: "system",
+      title: "Your account is now active",
+      body: "You can now participate in chapters, community discussions, and events.",
+      linkUrl: "/profile",
+    });
+  }
+
   revalidatePath("/admin/members");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -190,6 +404,12 @@ export async function upsertChapterAction(input: {
   };
 
   if (parsed.data.id) {
+    const { data: prevChap } = await supabase
+      .from("chapters")
+      .select("coordinator_id, status")
+      .eq("id", parsed.data.id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("chapters")
       .update(payload)
@@ -203,6 +423,30 @@ export async function upsertChapterAction(input: {
       targetId: parsed.data.id,
       metadata: { status: payload.status },
     });
+
+    if (prevChap?.status === "pending" && payload.status === "active") {
+      await notifyNewActiveChapter({
+        name: payload.name,
+        slug: payload.slug,
+        district: payload.district,
+        area: payload.area,
+        actorId: session.userId,
+      });
+    }
+
+    if (
+      payload.coordinator_id &&
+      payload.coordinator_id !== prevChap?.coordinator_id &&
+      payload.coordinator_id !== session.userId
+    ) {
+      await sendNotifications({
+        recipientIds: [payload.coordinator_id],
+        type: "system",
+        title: `Assigned as coordinator · ${payload.name}`,
+        body: `You have been assigned as local coordinator for ${payload.name} (${payload.district}).`,
+        linkUrl: "/admin/chapters",
+      });
+    }
   } else {
     const { data, error } = await supabase
       .from("chapters")
@@ -218,10 +462,31 @@ export async function upsertChapterAction(input: {
       targetId: data.id as string,
       metadata: { name: payload.name },
     });
+
+    if (payload.status === "active") {
+      await notifyNewActiveChapter({
+        name: payload.name,
+        slug: payload.slug,
+        district: payload.district,
+        area: payload.area,
+        actorId: session.userId,
+      });
+    }
+
+    if (payload.coordinator_id && payload.coordinator_id !== session.userId) {
+      await sendNotifications({
+        recipientIds: [payload.coordinator_id],
+        type: "system",
+        title: `Assigned as coordinator · ${payload.name}`,
+        body: `You have been assigned as local coordinator for ${payload.name} (${payload.district}).`,
+        linkUrl: "/admin/chapters",
+      });
+    }
   }
 
   revalidatePath("/admin/chapters");
   revalidatePath("/chapters");
+  revalidatePath("/notifications");
   revalidatePath("/");
   updateTag("public-highlights");
   return {};
@@ -378,6 +643,12 @@ export async function toggleChapterStatusAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: prevChap } = await supabase
+    .from("chapters")
+    .select("status, name, slug, district, area")
+    .eq("id", chapterId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from("chapters")
     .update({ status })
@@ -392,8 +663,19 @@ export async function toggleChapterStatusAction(
     targetId: chapterId,
   });
 
+  if (prevChap?.status === "pending" && status === "active") {
+    await notifyNewActiveChapter({
+      name: prevChap.name as string,
+      slug: prevChap.slug as string,
+      district: prevChap.district as string,
+      area: prevChap.area as string,
+      actorId: session.userId,
+    });
+  }
+
   revalidatePath("/admin/chapters");
   revalidatePath("/chapters");
+  revalidatePath("/notifications");
   revalidatePath("/");
   updateTag("public-highlights");
   return {};
@@ -410,12 +692,13 @@ export async function addChapterMemberAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: chap } = await supabase
+    .from("chapters")
+    .select("coordinator_id, name, slug")
+    .eq("id", chapterId)
+    .single();
+
   if (session.profile.role === "chapter_coordinator") {
-    const { data: chap } = await supabase
-      .from("chapters")
-      .select("coordinator_id")
-      .eq("id", chapterId)
-      .single();
     if (!chap || chap.coordinator_id !== session.userId) {
       return { error: "You may only manage membership for your own chapter." };
     }
@@ -436,7 +719,20 @@ export async function addChapterMemberAction(
     metadata: { profileId },
   });
 
+  if (chap && profileId !== session.userId) {
+    await sendNotifications({
+      recipientIds: [profileId],
+      type: "system",
+      title: `Added to ${chap.name as string}`,
+      body: `You are now a member of ${chap.name as string}.`,
+      linkUrl: `/chapters/${chap.slug as string}`,
+    });
+  }
+
   revalidatePath("/admin/chapters");
+  revalidatePath("/profile");
+  revalidatePath("/settings");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -451,16 +747,23 @@ export async function removeChapterMemberAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: chap } = await supabase
+    .from("chapters")
+    .select("coordinator_id, name")
+    .eq("id", chapterId)
+    .single();
+
   if (session.profile.role === "chapter_coordinator") {
-    const { data: chap } = await supabase
-      .from("chapters")
-      .select("coordinator_id")
-      .eq("id", chapterId)
-      .single();
     if (!chap || chap.coordinator_id !== session.userId) {
       return { error: "You may only manage membership for your own chapter." };
     }
   }
+
+  const { data: existingMembership } = await supabase
+    .from("chapter_members")
+    .select("profile_id")
+    .eq("id", membershipId)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("chapter_members")
@@ -476,7 +779,23 @@ export async function removeChapterMemberAction(
     targetId: membershipId,
   });
 
+  if (
+    existingMembership?.profile_id &&
+    existingMembership.profile_id !== session.userId
+  ) {
+    await sendNotifications({
+      recipientIds: [existingMembership.profile_id as string],
+      type: "system",
+      title: "Chapter membership updated",
+      body: `Your membership in ${(chap?.name as string | undefined) ?? "a chapter"} was removed by chapter administration.`,
+      linkUrl: "/settings",
+    });
+  }
+
   revalidatePath("/admin/chapters");
+  revalidatePath("/profile");
+  revalidatePath("/settings");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -498,13 +817,14 @@ export async function publishChapterAnnouncementAction(
     };
   }
 
+  const { data: chapInfo } = await supabase
+    .from("chapters")
+    .select("coordinator_id, name, slug")
+    .eq("id", chapterId)
+    .single();
+
   if (session.profile.role === "chapter_coordinator") {
-    const { data: chap } = await supabase
-      .from("chapters")
-      .select("coordinator_id")
-      .eq("id", chapterId)
-      .single();
-    if (!chap || chap.coordinator_id !== session.userId) {
+    if (!chapInfo || chapInfo.coordinator_id !== session.userId) {
       return {
         error: "You may only post announcements for your assigned chapter.",
       };
@@ -538,8 +858,28 @@ export async function publishChapterAnnouncementAction(
     metadata: { chapterId },
   });
 
+  if (hasSupabaseServiceRole() && chapInfo) {
+    const admin = createSupabaseAdminClient();
+    const { data: members } = await admin
+      .from("chapter_members")
+      .select("profile_id")
+      .eq("chapter_id", chapterId);
+    const recipientIds = (members ?? [])
+      .map((m) => m.profile_id as string)
+      .filter((id) => id !== session.userId);
+
+    await sendNotifications({
+      recipientIds,
+      type: "chapter_announcement",
+      title: `Announcement · ${chapInfo.name as string}`,
+      body: trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed,
+      linkUrl: `/community/${chapInfo.slug as string}`,
+    });
+  }
+
   revalidatePath("/admin/chapters");
   revalidatePath("/community");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -791,6 +1131,12 @@ export async function upsertEventAction(input: {
   };
 
   if (parsed.data.id) {
+    const { data: existingEvent } = await supabase
+      .from("events")
+      .select("status, starts_at, location_summary")
+      .eq("id", parsed.data.id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("events")
       .update(payload)
@@ -804,6 +1150,53 @@ export async function upsertEventAction(input: {
       targetId: parsed.data.id,
       metadata: { status: payload.status },
     });
+
+    if (
+      existingEvent?.status !== "published" &&
+      payload.status === "published"
+    ) {
+      await notifyEventLifecycle({
+        eventId: parsed.data.id,
+        slug: payload.slug,
+        title: payload.title,
+        startsAt: payload.starts_at,
+        locationSummary: payload.location_summary,
+        chapterId: payload.chapter_id,
+        actorId: session.userId,
+        mode: "published",
+      });
+    } else if (
+      existingEvent?.status === "published" &&
+      payload.status === "cancelled"
+    ) {
+      await notifyEventLifecycle({
+        eventId: parsed.data.id,
+        slug: payload.slug,
+        title: payload.title,
+        startsAt: payload.starts_at,
+        locationSummary: payload.location_summary,
+        chapterId: payload.chapter_id,
+        actorId: session.userId,
+        mode: "cancelled",
+      });
+    } else if (
+      existingEvent?.status === "published" &&
+      payload.status === "published" &&
+      (new Date(existingEvent.starts_at as string).toISOString() !==
+        payload.starts_at ||
+        existingEvent.location_summary !== payload.location_summary)
+    ) {
+      await notifyEventLifecycle({
+        eventId: parsed.data.id,
+        slug: payload.slug,
+        title: payload.title,
+        startsAt: payload.starts_at,
+        locationSummary: payload.location_summary,
+        chapterId: payload.chapter_id,
+        actorId: session.userId,
+        mode: "updated",
+      });
+    }
   } else {
     const { data, error } = await supabase
       .from("events")
@@ -819,10 +1212,24 @@ export async function upsertEventAction(input: {
       targetId: data.id as string,
       metadata: { title: payload.title },
     });
+
+    if (payload.status === "published") {
+      await notifyEventLifecycle({
+        eventId: data.id as string,
+        slug: payload.slug,
+        title: payload.title,
+        startsAt: payload.starts_at,
+        locationSummary: payload.location_summary,
+        chapterId: payload.chapter_id,
+        actorId: session.userId,
+        mode: "published",
+      });
+    }
   }
 
   revalidatePath("/admin/events");
   revalidatePath("/events");
+  revalidatePath("/notifications");
   revalidatePath("/");
   updateTag("public-highlights");
   return {};
@@ -841,7 +1248,7 @@ export async function toggleEventStatusAction(
 
   const { data: ev } = await supabase
     .from("events")
-    .select("id, chapter_id")
+    .select("id, chapter_id, title, slug, starts_at, location_summary, status")
     .eq("id", eventId)
     .single();
   if (!ev) return { error: "Event not found." };
@@ -873,8 +1280,33 @@ export async function toggleEventStatusAction(
     targetId: eventId,
   });
 
+  if (ev.status !== "published" && status === "published") {
+    await notifyEventLifecycle({
+      eventId: ev.id as string,
+      slug: ev.slug as string,
+      title: ev.title as string,
+      startsAt: ev.starts_at as string,
+      locationSummary: ev.location_summary as string,
+      chapterId: (ev.chapter_id as string | null) ?? null,
+      actorId: session.userId,
+      mode: "published",
+    });
+  } else if (ev.status === "published" && status === "cancelled") {
+    await notifyEventLifecycle({
+      eventId: ev.id as string,
+      slug: ev.slug as string,
+      title: ev.title as string,
+      startsAt: ev.starts_at as string,
+      locationSummary: ev.location_summary as string,
+      chapterId: (ev.chapter_id as string | null) ?? null,
+      actorId: session.userId,
+      mode: "cancelled",
+    });
+  }
+
   revalidatePath("/admin/events");
   revalidatePath("/events");
+  revalidatePath("/notifications");
   revalidatePath("/");
   return {};
 }
@@ -1031,6 +1463,12 @@ export async function upsertResourceAction(input: {
   };
 
   if (parsed.data.id) {
+    const { data: prevResource } = await supabase
+      .from("resources")
+      .select("is_published")
+      .eq("id", parsed.data.id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("resources")
       .update(payload)
@@ -1044,6 +1482,15 @@ export async function upsertResourceAction(input: {
       targetId: parsed.data.id,
       metadata: { isPublished: payload.is_published },
     });
+
+    if (!prevResource?.is_published && payload.is_published) {
+      await notifyPublishedResource({
+        title: payload.title,
+        summary: payload.summary,
+        resourceType: payload.resource_type,
+        actorId: session.userId,
+      });
+    }
   } else {
     const { data, error } = await supabase
       .from("resources")
@@ -1059,10 +1506,20 @@ export async function upsertResourceAction(input: {
       targetId: data.id as string,
       metadata: { title: payload.title },
     });
+
+    if (payload.is_published) {
+      await notifyPublishedResource({
+        title: payload.title,
+        summary: payload.summary,
+        resourceType: payload.resource_type,
+        actorId: session.userId,
+      });
+    }
   }
 
   revalidatePath("/admin/resources");
   revalidatePath("/resources");
+  revalidatePath("/notifications");
   revalidatePath("/");
   updateTag("public-highlights");
   return {};
@@ -1078,6 +1535,12 @@ export async function toggleResourcePublishAction(
   );
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
+
+  const { data: prevResource } = await supabase
+    .from("resources")
+    .select("is_published, title, summary, resource_type")
+    .eq("id", resourceId)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("resources")
@@ -1096,8 +1559,18 @@ export async function toggleResourcePublishAction(
     targetId: resourceId,
   });
 
+  if (!prevResource?.is_published && isPublished && prevResource) {
+    await notifyPublishedResource({
+      title: prevResource.title as string,
+      summary: prevResource.summary as string,
+      resourceType: prevResource.resource_type as string,
+      actorId: session.userId,
+    });
+  }
+
   revalidatePath("/admin/resources");
   revalidatePath("/resources");
+  revalidatePath("/notifications");
   revalidatePath("/");
   return {};
 }
@@ -1143,6 +1616,12 @@ export async function moderateCommentAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: commentRow } = await supabase
+    .from("comments")
+    .select("author_id, post_id")
+    .eq("id", commentId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from("comments")
     .update({ status })
@@ -1157,8 +1636,25 @@ export async function moderateCommentAction(
     reason,
   });
 
+  if (
+    status === "removed" &&
+    commentRow?.author_id &&
+    commentRow.author_id !== session.userId
+  ) {
+    await sendNotifications({
+      recipientIds: [commentRow.author_id as string],
+      type: "system",
+      title: "A comment was removed by moderators",
+      body: reason?.trim()
+        ? `Moderator note: ${reason.trim()}`
+        : "Your comment was removed following moderation review.",
+      linkUrl: `/community/post/${commentRow.post_id as string}`,
+    });
+  }
+
   revalidatePath("/admin/posts");
   revalidatePath("/community");
+  revalidatePath("/notifications");
   return {};
 }
 
@@ -1222,10 +1718,27 @@ export async function resolveReportAction(params: {
     metadata: { removeTargetContent: Boolean(params.removeTargetContent) },
   });
 
+  if (
+    (params.status === "resolved" || params.status === "dismissed") &&
+    report.reporter_id &&
+    report.reporter_id !== session.userId
+  ) {
+    await sendNotifications({
+      recipientIds: [report.reporter_id as string],
+      type: "system",
+      title: `Your community report was ${params.status}`,
+      body: params.resolutionNote?.trim()
+        ? `Moderator update: ${params.resolutionNote.trim()}`
+        : "Thank you for helping safeguard Rijāl al-Fajr Kashmir. Moderators have completed reviewing your report.",
+      linkUrl: "/community",
+    });
+  }
+
   revalidatePath("/admin/reports");
   revalidatePath("/admin");
   revalidatePath("/community");
   revalidatePath("/gallery");
+  revalidatePath("/notifications");
   updateTag("public-highlights");
   return {};
 }

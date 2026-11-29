@@ -2,7 +2,9 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MapPin, Search, Plus } from "lucide-react";
+import { getSessionContext } from "@/lib/auth/session";
 import { getActiveChapters } from "@/lib/data/public";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
 import { ChapterCard } from "@/components/public/ChapterCard";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -27,11 +29,28 @@ export default async function ChaptersPage({
   const query = params.q ?? "";
   const page = Math.max(1, Number(params.page ?? 1) || 1);
 
-  const { chapters, totalCount, hasMore, isPreview } = await getActiveChapters({
-    district: activeDistrict || undefined,
-    query: query || undefined,
-    page,
-  });
+  const [{ chapters, totalCount, hasMore, isPreview }, session] = await Promise.all([
+    getActiveChapters({
+      district: activeDistrict || undefined,
+      query: query || undefined,
+      page,
+    }),
+    getSessionContext(),
+  ]);
+
+  const joinedSet = new Set<string>();
+  if (session && !isPreview) {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const { data: memberships } = await supabase
+        .from("chapter_members")
+        .select("chapter_id")
+        .eq("profile_id", session.userId);
+      for (const m of memberships ?? []) {
+        joinedSet.add(m.chapter_id as string);
+      }
+    }
+  }
 
   function pageHref(nextPage: number) {
     const qs = new URLSearchParams();
@@ -142,7 +161,11 @@ export default async function ChaptersPage({
             <>
               <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
                 {chapters.map((chapter) => (
-                  <ChapterCard key={chapter.id} chapter={chapter} />
+                  <ChapterCard
+                    key={chapter.id}
+                    chapter={chapter}
+                    isJoined={joinedSet.has(chapter.id)}
+                  />
                 ))}
               </div>
 
