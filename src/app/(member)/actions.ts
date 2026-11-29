@@ -372,19 +372,14 @@ export async function toggleChapterMembershipAction(
     await supabase.from("chapter_members").delete().eq("id", existing.id);
     revalidatePath("/community");
     revalidatePath("/settings");
+    revalidatePath("/chapters");
     return { joined: false };
   }
 
-  const { error } = await supabase.from("chapter_members").insert({
-    chapter_id: chapterId,
-    profile_id: session.userId,
-  });
-
-  if (error) return { error: "Unable to join chapter." };
-
-  revalidatePath("/community");
-  revalidatePath("/settings");
-  return { joined: true };
+  return {
+    error:
+      "Joining a chapter requires admin approval. Please submit an application from the Join page.",
+  };
 }
 
 export async function updateProfileSettingsAction(

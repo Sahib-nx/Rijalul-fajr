@@ -33,6 +33,12 @@ export default async function LoginPage({
         </div>
       )}
 
+      {params.redirectTo && (
+        <div className="mt-4 rounded-xl border border-[#C6A66A]/40 bg-[#F3F1E8] px-4 py-3 text-sm text-[#183D32]">
+          Please sign in (or create an account) first to continue.
+        </div>
+      )}
+
       <div className="mt-6">
         <LoginForm redirectTo={params.redirectTo} />
       </div>
@@ -40,7 +46,11 @@ export default async function LoginPage({
       <p className="mt-6 text-center text-sm text-[#4D5E57]">
         New to the initiative?{" "}
         <Link
-          href="/auth/signup"
+          href={
+            params.redirectTo
+              ? `/auth/signup?redirectTo=${encodeURIComponent(params.redirectTo)}`
+              : "/auth/signup"
+          }
           className="font-semibold text-[#183D32] underline underline-offset-4 hover:text-[#263B35]"
         >
           Create a member account

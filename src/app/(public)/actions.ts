@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+import { getSessionContext } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   contactMessageSchema,
@@ -16,6 +18,18 @@ export async function submitJoinRequestAction(
   _prev: PublicFormState,
   formData: FormData
 ): Promise<PublicFormState> {
+  const session = await getSessionContext();
+  if (!session) {
+    return {
+      error: "Please sign in first before submitting a chapter or join application.",
+    };
+  }
+  if (session.profile.status !== "active") {
+    return {
+      error: "Your account must be active to submit a chapter or join application.",
+    };
+  }
+
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return {
@@ -48,7 +62,38 @@ export async function submitJoinRequestAction(
     };
   }
 
+  if (parsed.data.chapterId) {
+    const { data: existingMembership } = await supabase
+      .from("chapter_members")
+      .select("id")
+      .eq("chapter_id", parsed.data.chapterId)
+      .eq("profile_id", session.userId)
+      .maybeSingle();
+
+    if (existingMembership) {
+      return {
+        error: "You are already a member of this chapter. View your chapters in Settings.",
+      };
+    }
+
+    const { data: existingPending } = await supabase
+      .from("join_requests")
+      .select("id")
+      .eq("applicant_id", session.userId)
+      .eq("chapter_id", parsed.data.chapterId)
+      .eq("status", "pending")
+      .maybeSingle();
+
+    if (existingPending) {
+      return {
+        error:
+          "You already have a pending application for this chapter. You can check its status in Settings.",
+      };
+    }
+  }
+
   const { error } = await supabase.from("join_requests").insert({
+    applicant_id: session.userId,
     request_type: parsed.data.requestType,
     applicant_name: parsed.data.applicantName,
     email: parsed.data.email,
@@ -68,9 +113,13 @@ export async function submitJoinRequestAction(
     };
   }
 
+  revalidatePath("/settings");
+  revalidatePath("/admin/chapters");
+  revalidatePath("/admin");
+
   return {
     success:
-      "JazākAllāhu Khayran. Your application has been received and will be reviewed by our coordination team.",
+      "JazākAllāhu Khayran. Your application has been received. You can track its status in Settings, and you will be notified once reviewed.",
   };
 }
 

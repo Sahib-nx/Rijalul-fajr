@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
 import type { Chapter, JoinRequestItem, Profile } from "@/lib/types/database";
 import {
@@ -68,6 +69,7 @@ export function ChaptersManager({
   isSuperAdmin: boolean;
   viewerRole: string;
 }) {
+  const router = useRouter();
   const { toast } = useToast();
   const [pending, startTransition] = useTransition();
   const isCoordinator = viewerRole === "chapter_coordinator";
@@ -201,7 +203,13 @@ export function ChaptersManager({
         toast({ title: "Review failed", description: res.error, type: "error" });
         return;
       }
-      toast({ title: `Application ${decision}`, type: "success" });
+      toast({
+        title: res.autoEnrolled
+          ? "Application approved & member enrolled"
+          : `Application ${decision}`,
+        type: "success",
+      });
+      router.refresh();
     });
   }
 
@@ -676,6 +684,9 @@ export function ChaptersManager({
                   <p className="text-xs text-[#263B35]">
                     Email: {req.email}
                     {req.phone ? ` · Phone: ${req.phone}` : ""}
+                    {req.chapter_id
+                      ? ` · Chapter: ${chapterMap.get(req.chapter_id) ?? "Selected chapter"}`
+                      : ""}
                     {req.proposed_chapter_name
                       ? ` · Proposed: ${req.proposed_chapter_name}`
                       : ""}
@@ -683,6 +694,11 @@ export function ChaptersManager({
 
                   {req.notes && (
                     <p className="text-xs text-[#4D5E57]">{req.notes}</p>
+                  )}
+                  {req.review_note && req.status !== "pending" && (
+                    <p className="text-xs text-[#183D32]/85">
+                      Review note: {req.review_note}
+                    </p>
                   )}
 
                   {req.status === "pending" && (

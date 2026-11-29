@@ -7,7 +7,13 @@ export const metadata: Metadata = {
   title: "Create Account",
 };
 
-export default function SignupPage() {
+export default async function SignupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ redirectTo?: string }>;
+}) {
+  const params = await searchParams;
+
   return (
     <div>
       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#C6A66A]">
@@ -22,13 +28,17 @@ export default function SignupPage() {
       </p>
 
       <div className="mt-6">
-        <SignupForm />
+        <SignupForm redirectTo={params.redirectTo} />
       </div>
 
       <p className="mt-6 text-center text-sm text-[#4D5E57]">
         Already have an account?{" "}
         <Link
-          href="/auth/login"
+          href={
+            params.redirectTo
+              ? `/auth/login?redirectTo=${encodeURIComponent(params.redirectTo)}`
+              : "/auth/login"
+          }
           className="font-semibold text-[#183D32] underline underline-offset-4 hover:text-[#263B35]"
         >
           Sign in

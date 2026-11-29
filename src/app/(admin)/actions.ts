@@ -231,7 +231,7 @@ export async function reviewJoinRequestAction(
   requestId: string,
   decision: JoinRequestStatus,
   reviewNote?: string
-): Promise<{ error?: string }> {
+): Promise<{ error?: string; autoEnrolled?: boolean }> {
   const session = await requireRole(
     ["moderator", "super_admin"],
     "/admin/chapters"
@@ -239,29 +239,135 @@ export async function reviewJoinRequestAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: req, error: fetchErr } = await supabase
+    .from("join_requests")
+    .select(
+      "id, applicant_id, request_type, chapter_id, proposed_chapter_name, status"
+    )
+    .eq("id", requestId)
+    .single();
+
+  if (fetchErr || !req) {
+    return { error: "Application not found." };
+  }
+
+  if (req.status !== "pending") {
+    return { error: "This application has already been reviewed." };
+  }
+
+  const trimmedNote = reviewNote?.trim() || null;
+
   const { error } = await supabase
     .from("join_requests")
     .update({
       status: decision,
       reviewed_by: session.userId,
-      review_note: reviewNote || null,
+      review_note: trimmedNote,
       reviewed_at: new Date().toISOString(),
     })
     .eq("id", requestId);
 
   if (error) return { error: error.message };
 
+  const applicantId = (req.applicant_id as string | null) ?? null;
+  let chapterInfo: { id: string; name: string; slug: string } | null = null;
+
+  if (req.chapter_id) {
+    const { data: chap } = await supabase
+      .from("chapters")
+      .select("id, name, slug")
+      .eq("id", req.chapter_id)
+      .maybeSingle();
+    if (chap) {
+      chapterInfo = {
+        id: chap.id as string,
+        name: chap.name as string,
+        slug: chap.slug as string,
+      };
+    }
+  }
+
+  const dbWriter = hasSupabaseServiceRole()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  let autoEnrolled = false;
+  if (
+    decision === "approved" &&
+    applicantId &&
+    req.chapter_id &&
+    req.request_type !== "new_chapter"
+  ) {
+    const { error: enrollErr } = await dbWriter.from("chapter_members").upsert(
+      {
+        chapter_id: req.chapter_id,
+        profile_id: applicantId,
+      },
+      { onConflict: "chapter_id,profile_id", ignoreDuplicates: true }
+    );
+    if (enrollErr) {
+      return {
+        error: `Application approved, but auto-enrolment failed: ${enrollErr.message}`,
+      };
+    }
+    autoEnrolled = true;
+  }
+
+  if (applicantId && hasSupabaseServiceRole()) {
+    const admin = createSupabaseAdminClient();
+    let title = "Update on your application";
+    let body = "Your application status has been updated.";
+    let linkUrl = "/settings#applications";
+
+    if (decision === "approved") {
+      if (autoEnrolled && chapterInfo) {
+        title = "Chapter request approved";
+        body = `Your request has been approved, and you are now a member of ${chapterInfo.name}.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
+        linkUrl = `/chapters/${chapterInfo.slug}`;
+      } else if (req.request_type === "new_chapter") {
+        title = "New chapter request approved";
+        body = `Your request to establish ${
+          (req.proposed_chapter_name as string | null) ?? "a new local chapter"
+        } has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
+      } else {
+        title = "Membership request approved";
+        body = `Your application has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
+      }
+    } else {
+      title = "Update on your chapter application";
+      body = trimmedNote
+        ? `Your request${chapterInfo ? ` for ${chapterInfo.name}` : ""} was not approved at this time. Note: ${trimmedNote}`
+        : `Your request${chapterInfo ? ` for ${chapterInfo.name}` : ""} was not approved at this time. Please check Settings or contact us for guidance.`;
+    }
+
+    await admin.from("notifications").insert({
+      recipient_id: applicantId,
+      type: "system",
+      title,
+      body,
+      link_url: linkUrl,
+    });
+  }
+
   await writeModerationLog({
     actorId: session.userId,
     action: `join_request_${decision}`,
     targetTable: "join_requests",
     targetId: requestId,
-    reason: reviewNote,
+    reason: trimmedNote,
+    metadata: {
+      autoEnrolled,
+      chapterId: req.chapter_id ?? null,
+    },
   });
 
   revalidatePath("/admin/chapters");
   revalidatePath("/admin");
-  return {};
+  revalidatePath("/settings");
+  revalidatePath("/notifications");
+  revalidatePath("/community");
+  revalidatePath("/chapters");
+  return { autoEnrolled };
 }
 
 export async function toggleChapterStatusAction(

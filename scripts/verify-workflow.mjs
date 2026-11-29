@@ -100,12 +100,14 @@ function runOfflineUnitChecks() {
   const m2 = fs.readFileSync(path.resolve("supabase/migrations/0002_rls_policies.sql"), "utf8");
   const m3 = fs.readFileSync(path.resolve("supabase/migrations/0003_storage_buckets.sql"), "utf8");
   const m4 = fs.readFileSync(path.resolve("supabase/migrations/0004_author_guards_and_storage_sync.sql"), "utf8");
+  const m7 = fs.readFileSync(path.resolve("supabase/migrations/0007_join_request_applicant_and_policies.sql"), "utf8");
 
   assert.ok(m1.includes("guard_profile_privileged_columns"), "Profile role guard trigger must exist");
   assert.ok(m1.includes("enforce_max_post_images"), "Max 4 post images trigger must exist");
   assert.ok(m2.includes("enable row level security"), "RLS must be enabled");
   assert.ok(m3.includes("community-media-pending") && m3.includes("false"), "Pending bucket must be private");
   assert.ok(m4.includes("guard_post_moderation_columns"), "Post moderation guard trigger must exist");
+  assert.ok(m7.includes("applicant_id") && m7.includes("revoke insert on public.join_requests from anon"), "Migration 0007 must enforce sign-in and applicant_id");
 
   console.log("✓ Part A passed: All offline security, magic-byte, and safeguarding checks passed.\n");
 }
@@ -204,11 +206,64 @@ async function runLiveWorkflowTest() {
       .eq("id", memberId);
     assert.ok(escErr, "Member must be blocked from changing their own role");
 
-    // 3. Join eligible chapter
-    const { error: joinErr } = await memberClient
-      .from("chapter_members")
-      .insert({ chapter_id: chapterId, profile_id: memberId });
-    assert.ifError(joinErr);
+    // 3. Join eligible chapter (respecting 0007 if applied, otherwise direct test setup)
+    const { error: col0007Err } = await admin
+      .from("join_requests")
+      .select("applicant_id")
+      .limit(1);
+    const has0007 = !col0007Err;
+
+    if (has0007) {
+      const { error: anonJoinReqErr } = await anonClient.from("join_requests").insert({
+        request_type: "general_member",
+        applicant_name: "Anon User",
+        email: "anon@example.org",
+        district: "Srinagar",
+        area: "Dalgate",
+        chapter_id: chapterId,
+      });
+      assert.ok(anonJoinReqErr, "0007: Anon user must NOT submit join_requests without signing in");
+
+      const { error: directSelfJoinErr } = await memberClient
+        .from("chapter_members")
+        .insert({ chapter_id: chapterId, profile_id: memberId });
+      assert.ok(directSelfJoinErr, "0007: Member must NOT bypass join approval via direct chapter_members insert");
+
+      const { data: reqRow, error: memberJoinReqErr } = await memberClient
+        .from("join_requests")
+        .insert({
+          applicant_id: memberId,
+          request_type: "general_member",
+          applicant_name: "Test Member",
+          email: memberEmail,
+          district: "Srinagar",
+          area: "Hazratbal",
+          chapter_id: chapterId,
+        })
+        .select("id, status")
+        .single();
+      assert.ifError(memberJoinReqErr);
+      assert.equal(reqRow.status, "pending");
+
+      const { error: modApproveReqErr } = await admin
+        .from("join_requests")
+        .update({ status: "approved", reviewed_by: modId, reviewed_at: new Date().toISOString() })
+        .eq("id", reqRow.id);
+      assert.ifError(modApproveReqErr);
+
+      const { error: autoEnrollErr } = await admin
+        .from("chapter_members")
+        .upsert({ chapter_id: chapterId, profile_id: memberId }, { onConflict: "chapter_id,profile_id", ignoreDuplicates: true });
+      assert.ifError(autoEnrollErr);
+
+      await admin.from("join_requests").delete().eq("id", reqRow.id);
+    } else {
+      console.log("WARN: Migration 0007 not yet applied on remote DB; using legacy direct chapter_members insert for step 3.");
+      const { error: joinErr } = await memberClient
+        .from("chapter_members")
+        .insert({ chapter_id: chapterId, profile_id: memberId });
+      assert.ifError(joinErr);
+    }
 
     // 4. Create pending post
     const { data: postRow, error: postErr } = await memberClient

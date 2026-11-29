@@ -121,6 +121,7 @@ end $$;
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = timezone('utc', now());
@@ -256,6 +257,7 @@ create index if not exists idx_post_images_hash_uploader on public.post_images(u
 create or replace function public.enforce_max_post_images()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 declare
   img_count integer;

@@ -197,6 +197,7 @@ export interface ReportItem {
 
 export interface JoinRequestItem {
   id: string;
+  applicant_id?: string | null;
   request_type: JoinRequestType;
   applicant_name: string;
   email: string;

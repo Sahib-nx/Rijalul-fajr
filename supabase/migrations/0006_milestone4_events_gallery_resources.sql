@@ -57,10 +57,16 @@ create policy "Coordinators and admins can delete curated assets"
   to authenticated
   using (
     bucket_id = 'curated-assets'
-    and exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.status = 'active'
-        and p.role in ('chapter_coordinator', 'moderator', 'super_admin')
+    and (
+      public.is_moderator_or_admin()
+      or (
+        (storage.foldername(name))[2] = auth.uid()::text
+        and exists (
+          select 1 from public.profiles p
+          where p.id = auth.uid()
+            and p.status = 'active'
+            and p.role = 'chapter_coordinator'
+        )
+      )
     )
   );

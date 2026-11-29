@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useActionState, useEffect, useState } from "react";
+import React, { useActionState, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   submitJoinRequestAction,
   type PublicFormState,
@@ -24,28 +25,36 @@ export function JoinForm({
   chapters,
   initialType = "general_member",
   initialChapterId = "",
+  defaultName = "",
+  defaultEmail = "",
+  defaultDistrict = "",
 }: {
   chapters: Chapter[];
   initialType?: JoinRequestType;
   initialChapterId?: string;
+  defaultName?: string;
+  defaultEmail?: string;
+  defaultDistrict?: string;
 }) {
   const [state, action, pending] = useActionState(
     submitJoinRequestAction,
     initialState
   );
   const [requestType, setRequestType] = useState<JoinRequestType>(initialType);
+  const formRef = useRef<HTMLFormElement>(null);
   const { toast } = useToast();
 
   useEffect(() => {
     if (state.success) {
       toast({ title: "Application submitted", description: state.success, type: "success" });
+      formRef.current?.reset();
     } else if (state.error) {
       toast({ title: "Please review your form", description: state.error, type: "error" });
     }
   }, [state, toast]);
 
   return (
-    <form action={action} className="space-y-6">
+    <form ref={formRef} action={action} className="space-y-6">
       {state.error && (
         <div
           role="alert"
@@ -57,9 +66,15 @@ export function JoinForm({
       {state.success && (
         <div
           role="status"
-          className="rounded-xl border border-[#183D32]/20 bg-[#DCE6DE]/75 px-4 py-4 text-sm font-medium text-[#183D32]"
+          className="rounded-xl border border-[#183D32]/20 bg-[#DCE6DE]/75 px-4 py-4 text-sm font-medium text-[#183D32] space-y-2"
         >
-          {state.success}
+          <p>{state.success}</p>
+          <Link
+            href="/settings#applications"
+            className="inline-block text-xs font-semibold underline underline-offset-4 hover:text-[#263B35]"
+          >
+            View application status in Settings →
+          </Link>
         </div>
       )}
 
@@ -97,6 +112,7 @@ export function JoinForm({
             id="applicantName"
             name="applicantName"
             required
+            defaultValue={defaultName}
             placeholder="Full name"
           />
         </div>
@@ -109,6 +125,7 @@ export function JoinForm({
             name="email"
             type="email"
             required
+            defaultValue={defaultEmail}
             placeholder="you@example.com"
           />
         </div>
@@ -119,7 +136,7 @@ export function JoinForm({
           <FieldLabel htmlFor="district" required>
             District in Kashmir
           </FieldLabel>
-          <SelectInput id="district" name="district" required defaultValue="">
+          <SelectInput id="district" name="district" required defaultValue={defaultDistrict}>
             <option value="" disabled>
               Select district
             </option>

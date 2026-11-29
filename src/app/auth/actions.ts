@@ -90,12 +90,15 @@ export async function signupAction(
 
   const siteUrl =
     process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  const redirectTo = sanitizeRedirect(
+    formData.get("redirectTo")?.toString() ?? null
+  );
 
   const { data, error } = await supabase.auth.signUp({
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
-      emailRedirectTo: `${siteUrl}/auth/callback?next=/community`,
+      emailRedirectTo: `${siteUrl}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
       data: {
         display_name: parsed.data.displayName,
         district: parsed.data.district,
@@ -116,7 +119,7 @@ export async function signupAction(
 
   if (data.session) {
     revalidatePath("/", "layout");
-    redirect("/community");
+    redirect(redirectTo);
   }
 
   return {

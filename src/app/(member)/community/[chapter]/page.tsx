@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, PenSquare, MapPin, Users } from "lucide-react";
 import { getSessionContext } from "@/lib/auth/session";
 import { getCommunityFeed } from "@/lib/data/community";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { PostCard } from "@/components/community/PostCard";
 import { ChapterJoinButton } from "@/components/community/ChapterJoinButton";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -37,6 +38,21 @@ export default async function ChapterCommunityPage({
 
   const isJoined = joinedChapterIds.includes(activeChapter.id);
 
+  let isPendingRequest = false;
+  if (session && !isJoined) {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const { data: pendingReq } = await supabase
+        .from("join_requests")
+        .select("id")
+        .eq("applicant_id", session.userId)
+        .eq("chapter_id", activeChapter.id)
+        .eq("status", "pending")
+        .maybeSingle();
+      isPendingRequest = Boolean(pendingReq);
+    }
+  }
+
   return (
     <div className="py-10 sm:py-14">
       <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 space-y-8">
@@ -62,11 +78,20 @@ export default async function ChapterCommunityPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {session && (
+            {session ? (
               <ChapterJoinButton
                 chapterId={activeChapter.id}
                 initialJoined={isJoined}
+                isPending={isPendingRequest}
               />
+            ) : (
+              <ButtonLink
+                href={`/auth/login?redirectTo=${encodeURIComponent(`/join?chapter=${activeChapter.id}`)}`}
+                size="sm"
+                variant="outline"
+              >
+                Sign in to Join Chapter
+              </ButtonLink>
             )}
             <ButtonLink
               href={`/community/create?chapter=${activeChapter.id}`}

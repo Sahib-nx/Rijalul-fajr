@@ -4,7 +4,9 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { MapPin, UserCheck, Phone, ArrowLeft, Calendar, Users } from "lucide-react";
+import { getSessionContext } from "@/lib/auth/session";
 import { getChapterBySlug } from "@/lib/data/public";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { Badge } from "@/components/ui/Badge";
 import { ButtonLink } from "@/components/ui/Button";
 import { EventCard } from "@/components/public/EventCard";
@@ -38,6 +40,32 @@ export default async function ChapterDetailPage({
   }
 
   const { chapter, coordinator, approvedPosts, events, isPreview } = result;
+  const session = await getSessionContext();
+
+  let isMember = false;
+  let hasPendingRequest = false;
+  if (session && !isPreview) {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const [{ data: mem }, { data: pendingReq }] = await Promise.all([
+        supabase
+          .from("chapter_members")
+          .select("id")
+          .eq("chapter_id", chapter.id)
+          .eq("profile_id", session.userId)
+          .maybeSingle(),
+        supabase
+          .from("join_requests")
+          .select("id")
+          .eq("applicant_id", session.userId)
+          .eq("chapter_id", chapter.id)
+          .eq("status", "pending")
+          .maybeSingle(),
+      ]);
+      isMember = Boolean(mem);
+      hasPendingRequest = Boolean(pendingReq);
+    }
+  }
 
   return (
     <div className="py-10 sm:py-16">
@@ -85,10 +113,24 @@ export default async function ChapterDetailPage({
             {chapter.description}
           </p>
 
-          <div className="mt-8 flex flex-wrap gap-3">
-            <ButtonLink href={`/join?chapter=${chapter.id}`}>
-              Join This Chapter
-            </ButtonLink>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            {isMember ? (
+              <Badge tone="sage">Chapter Member ✓</Badge>
+            ) : hasPendingRequest ? (
+              <ButtonLink href="/settings#applications" variant="secondary">
+                Application Pending Review
+              </ButtonLink>
+            ) : !session ? (
+              <ButtonLink
+                href={`/auth/login?redirectTo=${encodeURIComponent(`/join?chapter=${chapter.id}`)}`}
+              >
+                Sign in to Join Chapter
+              </ButtonLink>
+            ) : (
+              <ButtonLink href={`/join?chapter=${chapter.id}`}>
+                Apply to Join This Chapter
+              </ButtonLink>
+            )}
             <ButtonLink href={`/community/${chapter.slug}`} variant="outline">
               Open Chapter Community Feed
             </ButtonLink>

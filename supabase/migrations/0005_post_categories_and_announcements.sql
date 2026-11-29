@@ -35,11 +35,13 @@ drop policy if exists "Chapter coordinators can manage announcements for assigne
 create policy "Chapter coordinators can manage announcements for assigned chapters"
   on public.posts for update
   using (
-    activity_category = 'community_announcement'
+    author_id = auth.uid()
+    and activity_category = 'community_announcement'
     and public.is_chapter_coordinator(chapter_id)
   )
   with check (
-    activity_category = 'community_announcement'
+    author_id = auth.uid()
+    and activity_category = 'community_announcement'
     and public.is_chapter_coordinator(chapter_id)
   );
 
@@ -64,6 +66,7 @@ begin
   end if;
 
   if caller_role = 'chapter_coordinator'
+     and old.author_id = auth.uid()
      and old.activity_category = 'community_announcement'
      and new.activity_category = 'community_announcement'
      and public.is_chapter_coordinator(old.chapter_id) then

@@ -14,12 +14,13 @@ import { ShieldCheck } from "lucide-react";
 
 const initialState: AuthActionResult = {};
 
-export function SignupForm() {
+export function SignupForm({ redirectTo }: { redirectTo?: string }) {
   const [state, action, pending] = useActionState(signupAction, initialState);
   const [isMinorManaged, setIsMinorManaged] = useState(false);
 
   return (
     <form action={action} className="space-y-5">
+      <input type="hidden" name="redirectTo" value={redirectTo ?? "/community"} />
       {state.error && (
         <div
           role="alert"

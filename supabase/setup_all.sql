@@ -121,6 +121,7 @@ end $$;
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = timezone('utc', now());
@@ -256,6 +257,7 @@ create index if not exists idx_post_images_hash_uploader on public.post_images(u
 create or replace function public.enforce_max_post_images()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 declare
   img_count integer;
@@ -1350,11 +1352,13 @@ drop policy if exists "Chapter coordinators can manage announcements for assigne
 create policy "Chapter coordinators can manage announcements for assigned chapters"
   on public.posts for update
   using (
-    activity_category = 'community_announcement'
+    author_id = auth.uid()
+    and activity_category = 'community_announcement'
     and public.is_chapter_coordinator(chapter_id)
   )
   with check (
-    activity_category = 'community_announcement'
+    author_id = auth.uid()
+    and activity_category = 'community_announcement'
     and public.is_chapter_coordinator(chapter_id)
   );
 
@@ -1379,6 +1383,7 @@ begin
   end if;
 
   if caller_role = 'chapter_coordinator'
+     and old.author_id = auth.uid()
      and old.activity_category = 'community_announcement'
      and new.activity_category = 'community_announcement'
      and public.is_chapter_coordinator(old.chapter_id) then
@@ -1466,10 +1471,59 @@ create policy "Coordinators and admins can delete curated assets"
   to authenticated
   using (
     bucket_id = 'curated-assets'
-    and exists (
-      select 1 from public.profiles p
-      where p.id = auth.uid()
-        and p.status = 'active'
-        and p.role in ('chapter_coordinator', 'moderator', 'super_admin')
+    and (
+      public.is_moderator_or_admin()
+      or (
+        (storage.foldername(name))[2] = auth.uid()::text
+        and exists (
+          select 1 from public.profiles p
+          where p.id = auth.uid()
+            and p.status = 'active'
+            and p.role = 'chapter_coordinator'
+        )
+      )
     )
+  );
+
+
+-- =============================================================================
+-- Migration 0007: Link join_requests to applicant profile & approval-based enrolment
+-- =============================================================================
+alter table public.join_requests
+  add column if not exists applicant_id uuid references public.profiles(id) on delete set null;
+
+create index if not exists idx_join_requests_applicant
+  on public.join_requests(applicant_id, created_at desc);
+
+revoke insert on public.join_requests from anon;
+
+drop policy if exists "Anyone can submit a join or chapter request" on public.join_requests;
+drop policy if exists "Signed-in active members can submit join or chapter requests" on public.join_requests;
+create policy "Signed-in active members can submit join or chapter requests"
+  on public.join_requests for insert
+  to authenticated
+  with check (
+    auth.uid() is not null
+    and applicant_id = auth.uid()
+    and public.is_active_member()
+    and status = 'pending'
+    and reviewed_by is null
+  );
+
+drop policy if exists "Admins and moderators can view and review join requests" on public.join_requests;
+drop policy if exists "Applicants view own join requests; admins and moderators view all" on public.join_requests;
+create policy "Applicants view own join requests; admins and moderators view all"
+  on public.join_requests for select
+  using (
+    applicant_id = auth.uid()
+    or public.is_moderator_or_admin()
+  );
+
+drop policy if exists "Active members can join active chapters" on public.chapter_members;
+drop policy if exists "Admins, moderators, and coordinators can enroll members into chapters" on public.chapter_members;
+create policy "Admins, moderators, and coordinators can enroll members into chapters"
+  on public.chapter_members for insert
+  with check (
+    public.is_moderator_or_admin()
+    or public.is_chapter_coordinator(chapter_id)
   );
