@@ -223,6 +223,16 @@ export const eventSchema = z.object({
   registrationRequired: z.boolean().default(false),
   maxCapacity: z.coerce.number().int().positive().optional().or(z.literal(0)),
   status: z.enum(["draft", "published", "cancelled"]),
+  reminderDaysBefore: z
+    .array(z.number().int().min(0).max(30))
+    .max(10)
+    .optional(),
+});
+
+export const eventReminderSchema = z.object({
+  eventId: z.string().uuid(),
+  audience: z.enum(["all_members", "registered_only"]).default("all_members"),
+  customNote: z.string().trim().max(240).optional().or(z.literal("")),
 });
 
 export const RESOURCE_TYPES = [

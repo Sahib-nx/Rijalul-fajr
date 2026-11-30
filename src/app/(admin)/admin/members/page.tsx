@@ -2,7 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireRole } from "@/lib/auth/session";
-import { getAdminMembers } from "@/lib/data/admin";
+import { getAdminMembersPaginated } from "@/lib/data/admin";
 import { MembersManager } from "@/components/admin/MembersManager";
 import { EmptyState } from "@/components/ui/EmptyState";
 
@@ -10,20 +10,36 @@ export const metadata: Metadata = {
   title: "Member Management",
 };
 
+function buildMembersUrl(
+  sp: { q?: string; role?: string; status?: string },
+  page: number
+) {
+  const qs = new URLSearchParams();
+  if (sp.q) qs.set("q", sp.q);
+  if (sp.role) qs.set("role", sp.role);
+  if (sp.status) qs.set("status", sp.status);
+  if (page > 1) qs.set("page", String(page));
+  const query = qs.toString();
+  return query ? `/admin/members?${query}` : "/admin/members";
+}
+
 export default async function AdminMembersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; role?: string; status?: string }>;
+  searchParams: Promise<{ q?: string; role?: string; status?: string; page?: string }>;
 }) {
   const session = await requireRole(
     ["moderator", "super_admin"],
     "/admin/members"
   );
   const sp = await searchParams;
-  const members = await getAdminMembers({
+  const page = Math.max(1, Number(sp.page ?? 1) || 1);
+  const { members, totalCount, hasMore } = await getAdminMembersPaginated({
     search: sp.q,
     role: sp.role,
     status: sp.status,
+    page,
+    pageSize: 50,
   });
 
   return (
@@ -99,11 +115,39 @@ export default async function AdminMembersPage({
           description="Registered members matching your filters will appear here."
         />
       ) : (
-        <MembersManager
-          members={members}
-          isSuperAdmin={session.profile.role === "super_admin"}
-          currentUserId={session.userId}
-        />
+        <div className="space-y-4">
+          <p className="text-xs text-[#4D5E57]">
+            Showing page {page} ({members.length} of {totalCount} matching
+            members)
+          </p>
+          <MembersManager
+            members={members}
+            isSuperAdmin={session.profile.role === "super_admin"}
+            currentUserId={session.userId}
+          />
+          {(page > 1 || hasMore) && (
+            <div className="flex items-center justify-between pt-2">
+              {page > 1 ? (
+                <Link
+                  href={buildMembersUrl(sp, page - 1)}
+                  className="rounded-xl border border-[#183D32]/20 bg-white px-4 py-2 text-xs font-medium text-[#183D32] hover:bg-[#DCE6DE]/40"
+                >
+                  ← Previous
+                </Link>
+              ) : (
+                <span />
+              )}
+              {hasMore && (
+                <Link
+                  href={buildMembersUrl(sp, page + 1)}
+                  className="rounded-xl bg-[#183D32] px-4 py-2 text-xs font-medium text-white hover:bg-[#263B35]"
+                >
+                  Next Page →
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

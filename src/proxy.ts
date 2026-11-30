@@ -75,11 +75,11 @@ export async function proxy(request: NextRequest) {
   let userId: string | null = null;
   let transientAuthFailure = false;
   try {
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    userId = user?.id ?? null;
+    // getClaims() validates asymmetric JWTs locally via cached JWKS while still
+    // refreshing expired sessions (and falls back to getUser() on symmetric keys).
+    const { data, error } = await supabase.auth.getClaims();
+    const sub = data?.claims?.sub;
+    userId = typeof sub === "string" && sub.length > 0 ? sub : null;
     if (
       !userId &&
       error &&

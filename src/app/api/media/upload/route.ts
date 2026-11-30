@@ -7,6 +7,7 @@ import {
   detectImageMimeFromBytes,
   MEDIA_QUOTAS,
   mediaService,
+  PENDING_BUCKET,
   sha256Hex,
 } from "@/lib/media/media-service";
 
@@ -126,16 +127,23 @@ export async function POST(request: Request) {
       );
     }
 
-    // Enforce global free-tier cap when service role is available
+    // Enforce global free-tier cap via O(1) SQL aggregate RPC (with fallback)
     if (hasSupabaseServiceRole()) {
       const admin = createSupabaseAdminClient();
-      const { data: usageRows } = await admin
-        .from("post_images")
-        .select("file_size_bytes");
-      const currentTotal = (usageRows ?? []).reduce(
-        (sum, row) => sum + (row.file_size_bytes ?? 0),
-        0
-      );
+      const totalRpc = await admin.rpc("get_total_media_storage_bytes");
+      let currentTotal =
+        typeof totalRpc.data === "number" || typeof totalRpc.data === "string"
+          ? Number(totalRpc.data) || 0
+          : null;
+      if (totalRpc.error || currentTotal === null) {
+        const { data: usageRows } = await admin
+          .from("post_images")
+          .select("file_size_bytes");
+        currentTotal = (usageRows ?? []).reduce(
+          (sum, row) => sum + (row.file_size_bytes ?? 0),
+          0
+        );
+      }
       if (currentTotal + totalUploadBytes > MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES) {
         return NextResponse.json(
           {
@@ -189,6 +197,11 @@ export async function POST(request: Request) {
     });
 
     if (insertErr) {
+      // Prevent orphaned objects in private pending storage if DB insert fails
+      await supabase.storage
+        .from(PENDING_BUCKET)
+        .remove([stored.storagePath, stored.thumbnailPath])
+        .catch(() => undefined);
       return NextResponse.json(
         { error: `Failed to record uploaded image: ${insertErr.message}` },
         { status: 400 }

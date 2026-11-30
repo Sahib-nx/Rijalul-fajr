@@ -7,6 +7,7 @@ import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { requireRole } from "@/lib/auth/session";
 import {
   chapterSchema,
+  eventReminderSchema,
   eventSchema,
   resourceSchema,
 } from "@/lib/validations/schemas";
@@ -70,6 +71,72 @@ async function sendNotifications(params: {
   }
 }
 
+async function sendBroadcastNotification(params: {
+  chapterId?: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  linkUrl?: string | null;
+  createdBy: string;
+}): Promise<boolean> {
+  try {
+    const db = hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : await createSupabaseServerClient();
+    if (!db) return false;
+    const { error } = await db.from("broadcast_notifications").insert({
+      chapter_id: params.chapterId ?? null,
+      type: params.type,
+      title: params.title,
+      body: params.body,
+      link_url: params.linkUrl ?? null,
+      created_by: params.createdBy,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+async function deleteCuratedAssetByUrl(url: string | null | undefined) {
+  if (!url) return;
+  const marker = "/storage/v1/object/public/curated-assets/";
+  const idx = url.indexOf(marker);
+  if (idx === -1) return;
+  const objectPath = decodeURIComponent(
+    url.slice(idx + marker.length).split("?")[0] ?? ""
+  );
+  if (!objectPath) return;
+
+  try {
+    const db = hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : await createSupabaseServerClient();
+    if (!db) return;
+
+    // Verify no remaining event cover or resource document references this URL
+    const [{ count: eventRefs, error: evErr }, { count: resRefs, error: resErr }] =
+      await Promise.all([
+        db
+          .from("events")
+          .select("id", { count: "exact", head: true })
+          .eq("cover_image_url", url),
+        db
+          .from("resources")
+          .select("id", { count: "exact", head: true })
+          .eq("document_url", url),
+      ]);
+
+    if (evErr || resErr || (eventRefs ?? 0) > 0 || (resRefs ?? 0) > 0) {
+      return;
+    }
+
+    await db.storage.from("curated-assets").remove([objectPath]);
+  } catch (err) {
+    console.error("Failed to remove curated asset:", err);
+  }
+}
+
 async function notifyEventLifecycle(params: {
   eventId: string;
   slug: string;
@@ -104,25 +171,95 @@ async function notifyEventLifecycle(params: {
     }).format(new Date(params.startsAt));
 
     if (params.mode === "published") {
-      const { data: activeProfiles } = await admin
-        .from("profiles")
-        .select("id")
-        .eq("status", "active");
+      const title = `New event: ${params.title}`;
+      const body = `${formattedDate} · ${params.locationSummary}${chapterLabel}`;
+      const linkUrl = `/events/${params.slug}`;
 
-      const recipientIds = (activeProfiles ?? [])
-        .map((p) => p.id as string)
-        .filter((id) => id !== params.actorId);
-
-      await sendNotifications({
-        recipientIds,
+      const broadcasted = await sendBroadcastNotification({
+        chapterId: null,
         type: "event_update",
-        title: `New event: ${params.title}`,
-        body: `${formattedDate} · ${params.locationSummary}${chapterLabel}`,
-        linkUrl: `/events/${params.slug}`,
+        title,
+        body,
+        linkUrl,
+        createdBy: params.actorId,
       });
+
+      if (!broadcasted) {
+        const { data: activeProfiles } = await admin
+          .from("profiles")
+          .select("id")
+          .eq("status", "active");
+
+        const recipientIds = (activeProfiles ?? [])
+          .map((p) => p.id as string)
+          .filter((id) => id !== params.actorId);
+
+        await sendNotifications({
+          recipientIds,
+          type: "event_update",
+          title,
+          body,
+          linkUrl,
+        });
+      }
     } else {
-      const [{ data: registrations }, { data: chapterMembers }, { data: activeProfiles }] =
-        await Promise.all([
+      const title =
+        params.mode === "cancelled"
+          ? `Event cancelled: ${params.title}`
+          : `Event schedule updated: ${params.title}`;
+      const body =
+        params.mode === "cancelled"
+          ? `Scheduled for ${formattedDate} at ${params.locationSummary}${chapterLabel} has been cancelled.`
+          : `Updated details: ${formattedDate} · ${params.locationSummary}${chapterLabel}.`;
+      const linkUrl = `/events/${params.slug}`;
+
+      const broadcasted = await sendBroadcastNotification({
+        chapterId: params.chapterId ?? null,
+        type: "event_update",
+        title,
+        body,
+        linkUrl,
+        createdBy: params.actorId,
+      });
+
+      if (broadcasted) {
+        if (params.chapterId) {
+          const [{ data: registrations }, { data: chapterMembers }] =
+            await Promise.all([
+              admin
+                .from("event_registrations")
+                .select("profile_id")
+                .eq("event_id", params.eventId)
+                .not("profile_id", "is", null),
+              admin
+                .from("chapter_members")
+                .select("profile_id")
+                .eq("chapter_id", params.chapterId),
+            ]);
+
+          const chapterMemberSet = new Set(
+            (chapterMembers ?? []).map((m) => m.profile_id as string)
+          );
+          const regIds = (registrations ?? [])
+            .map((r) => r.profile_id as string)
+            .filter(
+              (id) => id !== params.actorId && !chapterMemberSet.has(id)
+            );
+
+          await sendNotifications({
+            recipientIds: regIds,
+            type: "event_update",
+            title,
+            body,
+            linkUrl,
+          });
+        }
+      } else {
+        const [
+          { data: registrations },
+          { data: chapterMembers },
+          { data: activeProfiles },
+        ] = await Promise.all([
           admin
             .from("event_registrations")
             .select("profile_id")
@@ -139,25 +276,20 @@ async function notifyEventLifecycle(params: {
             : Promise.resolve({ data: [] }),
         ]);
 
-      const recipientIds = [
-        ...(registrations ?? []).map((r) => r.profile_id as string),
-        ...(chapterMembers ?? []).map((m) => m.profile_id as string),
-        ...(activeProfiles ?? []).map((p) => p.id as string),
-      ].filter((id) => id !== params.actorId);
+        const recipientIds = [
+          ...(registrations ?? []).map((r) => r.profile_id as string),
+          ...(chapterMembers ?? []).map((m) => m.profile_id as string),
+          ...(activeProfiles ?? []).map((p) => p.id as string),
+        ].filter((id) => id !== params.actorId);
 
-      await sendNotifications({
-        recipientIds,
-        type: "event_update",
-        title:
-          params.mode === "cancelled"
-            ? `Event cancelled: ${params.title}`
-            : `Event schedule updated: ${params.title}`,
-        body:
-          params.mode === "cancelled"
-            ? `Scheduled for ${formattedDate} at ${params.locationSummary}${chapterLabel} has been cancelled.`
-            : `Updated details: ${formattedDate} · ${params.locationSummary}${chapterLabel}.`,
-        linkUrl: `/events/${params.slug}`,
-      });
+        await sendNotifications({
+          recipientIds,
+          type: "event_update",
+          title,
+          body,
+          linkUrl,
+        });
+      }
     }
   } catch (err) {
     console.error("Failed to send event notification:", err);
@@ -172,6 +304,26 @@ async function notifyPublishedResource(params: {
 }) {
   if (!hasSupabaseServiceRole()) return;
   try {
+    const typeLabel = params.resourceType.replace(/_/g, " ");
+    const shortSummary =
+      params.summary.length > 130
+        ? `${params.summary.slice(0, 127)}...`
+        : params.summary;
+    const title = `New resource: ${params.title}`;
+    const body = `${typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1)} — ${shortSummary}`;
+    const linkUrl = `/resources?type=${encodeURIComponent(params.resourceType)}`;
+
+    const broadcasted = await sendBroadcastNotification({
+      chapterId: null,
+      type: "system",
+      title,
+      body,
+      linkUrl,
+      createdBy: params.actorId,
+    });
+
+    if (broadcasted) return;
+
     const admin = createSupabaseAdminClient();
     const { data: activeProfiles } = await admin
       .from("profiles")
@@ -182,18 +334,12 @@ async function notifyPublishedResource(params: {
       .map((p) => p.id as string)
       .filter((id) => id !== params.actorId);
 
-    const typeLabel = params.resourceType.replace(/_/g, " ");
-    const shortSummary =
-      params.summary.length > 130
-        ? `${params.summary.slice(0, 127)}...`
-        : params.summary;
-
     await sendNotifications({
       recipientIds,
       type: "system",
-      title: `New resource: ${params.title}`,
-      body: `${typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1)} — ${shortSummary}`,
-      linkUrl: `/resources?type=${encodeURIComponent(params.resourceType)}`,
+      title,
+      body,
+      linkUrl,
     });
   } catch (err) {
     console.error("Failed to send resource notification:", err);
@@ -573,7 +719,7 @@ export async function reviewJoinRequestAction(
         title = "Membership request approved";
         body = `Your application has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
       }
-    } else if (req.request_type === "join_chapter" && chapterInfo) {
+    } else if (req.request_type === "general_member" && chapterInfo) {
       title = "Chapter request rejected";
       body = trimmedNote
         ? `Your request to join ${chapterInfo.name} has been rejected. Reason: ${trimmedNote}`
@@ -845,22 +991,37 @@ export async function publishChapterAnnouncementAction(
   });
 
   if (hasSupabaseServiceRole() && chapInfo) {
-    const admin = createSupabaseAdminClient();
-    const { data: members } = await admin
-      .from("chapter_members")
-      .select("profile_id")
-      .eq("chapter_id", chapterId);
-    const recipientIds = (members ?? [])
-      .map((m) => m.profile_id as string)
-      .filter((id) => id !== session.userId);
+    const title = `Announcement · ${chapInfo.name as string}`;
+    const body = trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed;
+    const linkUrl = `/community/${chapInfo.slug as string}`;
 
-    await sendNotifications({
-      recipientIds,
+    const broadcasted = await sendBroadcastNotification({
+      chapterId,
       type: "chapter_announcement",
-      title: `Announcement · ${chapInfo.name as string}`,
-      body: trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed,
-      linkUrl: `/community/${chapInfo.slug as string}`,
+      title,
+      body,
+      linkUrl,
+      createdBy: session.userId,
     });
+
+    if (!broadcasted) {
+      const admin = createSupabaseAdminClient();
+      const { data: members } = await admin
+        .from("chapter_members")
+        .select("profile_id")
+        .eq("chapter_id", chapterId);
+      const recipientIds = (members ?? [])
+        .map((m) => m.profile_id as string)
+        .filter((id) => id !== session.userId);
+
+      await sendNotifications({
+        recipientIds,
+        type: "chapter_announcement",
+        title,
+        body,
+        linkUrl,
+      });
+    }
   }
 
   revalidatePath("/admin/chapters");
@@ -984,18 +1145,18 @@ export async function moderatePostAction(
 
     if (error) return { error: error.message };
   } else {
-    // Reject or remove: clean up stored assets to reclaim free-tier storage
+    // Reject or remove: delete DB records first (decrementing storage_bytes_used),
+    // then remove storage objects only if no other post_images row references them.
     if (images.length > 0 && hasSupabaseServiceRole()) {
       const admin = createSupabaseAdminClient();
+      await admin.from("post_images").delete().eq("post_id", postId);
       for (const img of images) {
-        await mediaService.deletePair(
+        await mediaService.safeDeletePairIfUnreferenced(
           img.storage_bucket,
           img.storage_path,
           img.thumbnail_path
         );
       }
-      // Deletion from post_images triggers atomic storage_bytes_used decrement in PostgreSQL
-      await admin.from("post_images").delete().eq("post_id", postId);
     }
 
     const { error } = await supabase
@@ -1072,6 +1233,7 @@ export async function upsertEventAction(input: {
   registrationRequired: boolean;
   maxCapacity?: number;
   status: "draft" | "published" | "cancelled";
+  reminderDaysBefore?: number[];
 }): Promise<{ error?: string }> {
   const session = await requireRole(
     ["chapter_coordinator", "moderator", "super_admin"],
@@ -1104,7 +1266,11 @@ export async function upsertEventAction(input: {
     }
   }
 
-  const payload = {
+  const normalizedReminderDays = [
+    ...new Set(parsed.data.reminderDaysBefore ?? [5, 1]),
+  ].sort((a, b) => b - a);
+
+  const basePayload = {
     title: parsed.data.title,
     slug: parsed.data.slug,
     chapter_id: parsed.data.chapterId || null,
@@ -1124,76 +1290,118 @@ export async function upsertEventAction(input: {
   if (parsed.data.id) {
     const { data: existingEvent } = await supabase
       .from("events")
-      .select("status, starts_at, location_summary")
+      .select("status, starts_at, location_summary, cover_image_url")
       .eq("id", parsed.data.id)
       .maybeSingle();
 
-    const { error } = await supabase
+    const dateChanged =
+      existingEvent?.starts_at &&
+      new Date(existingEvent.starts_at as string).toISOString() !==
+        basePayload.starts_at;
+
+    const fullUpdatePayload = {
+      ...basePayload,
+      reminder_days_before: normalizedReminderDays,
+      ...(dateChanged ? { reminder_sent_days: [] as number[] } : {}),
+    };
+
+    let { error } = await supabase
       .from("events")
-      .update(payload)
+      .update(fullUpdatePayload)
       .eq("id", parsed.data.id);
+
+    if (error && error.message.includes("reminder_days_before")) {
+      ({ error } = await supabase
+        .from("events")
+        .update(basePayload)
+        .eq("id", parsed.data.id));
+    }
+
     if (error) return { error: error.message };
+
+    if (
+      existingEvent?.cover_image_url &&
+      existingEvent.cover_image_url !== basePayload.cover_image_url
+    ) {
+      await deleteCuratedAssetByUrl(existingEvent.cover_image_url as string);
+    }
 
     await writeModerationLog({
       actorId: session.userId,
       action: "event_updated",
       targetTable: "events",
       targetId: parsed.data.id,
-      metadata: { status: payload.status },
+      metadata: {
+        status: basePayload.status,
+        reminderDaysBefore: normalizedReminderDays,
+      },
     });
 
     if (
       existingEvent?.status !== "published" &&
-      payload.status === "published"
+      basePayload.status === "published"
     ) {
       await notifyEventLifecycle({
         eventId: parsed.data.id,
-        slug: payload.slug,
-        title: payload.title,
-        startsAt: payload.starts_at,
-        locationSummary: payload.location_summary,
-        chapterId: payload.chapter_id,
+        slug: basePayload.slug,
+        title: basePayload.title,
+        startsAt: basePayload.starts_at,
+        locationSummary: basePayload.location_summary,
+        chapterId: basePayload.chapter_id,
         actorId: session.userId,
         mode: "published",
       });
     } else if (
       existingEvent?.status === "published" &&
-      payload.status === "cancelled"
+      basePayload.status === "cancelled"
     ) {
       await notifyEventLifecycle({
         eventId: parsed.data.id,
-        slug: payload.slug,
-        title: payload.title,
-        startsAt: payload.starts_at,
-        locationSummary: payload.location_summary,
-        chapterId: payload.chapter_id,
+        slug: basePayload.slug,
+        title: basePayload.title,
+        startsAt: basePayload.starts_at,
+        locationSummary: basePayload.location_summary,
+        chapterId: basePayload.chapter_id,
         actorId: session.userId,
         mode: "cancelled",
       });
     } else if (
       existingEvent?.status === "published" &&
-      payload.status === "published" &&
+      basePayload.status === "published" &&
       (new Date(existingEvent.starts_at as string).toISOString() !==
-        payload.starts_at ||
-        existingEvent.location_summary !== payload.location_summary)
+        basePayload.starts_at ||
+        existingEvent.location_summary !== basePayload.location_summary)
     ) {
       await notifyEventLifecycle({
         eventId: parsed.data.id,
-        slug: payload.slug,
-        title: payload.title,
-        startsAt: payload.starts_at,
-        locationSummary: payload.location_summary,
-        chapterId: payload.chapter_id,
+        slug: basePayload.slug,
+        title: basePayload.title,
+        startsAt: basePayload.starts_at,
+        locationSummary: basePayload.location_summary,
+        chapterId: basePayload.chapter_id,
         actorId: session.userId,
         mode: "updated",
       });
     }
   } else {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("events")
-      .insert({ ...payload, created_by: session.userId })
+      .insert({
+        ...basePayload,
+        reminder_days_before: normalizedReminderDays,
+        created_by: session.userId,
+      })
       .select("id")
       .single();
+
+    if (error && error.message.includes("reminder_days_before")) {
+      ({ data, error } = await supabase
+        .from("events")
+        .insert({ ...basePayload, created_by: session.userId })
+        .select("id")
+        .single());
+    }
+
     if (error || !data) return { error: error?.message ?? "Create failed." };
 
     await writeModerationLog({
@@ -1201,17 +1409,20 @@ export async function upsertEventAction(input: {
       action: "event_created",
       targetTable: "events",
       targetId: data.id as string,
-      metadata: { title: payload.title },
+      metadata: {
+        title: basePayload.title,
+        reminderDaysBefore: normalizedReminderDays,
+      },
     });
 
-    if (payload.status === "published") {
+    if (basePayload.status === "published") {
       await notifyEventLifecycle({
         eventId: data.id as string,
-        slug: payload.slug,
-        title: payload.title,
-        startsAt: payload.starts_at,
-        locationSummary: payload.location_summary,
-        chapterId: payload.chapter_id,
+        slug: basePayload.slug,
+        title: basePayload.title,
+        startsAt: basePayload.starts_at,
+        locationSummary: basePayload.location_summary,
+        chapterId: basePayload.chapter_id,
         actorId: session.userId,
         mode: "published",
       });
@@ -1225,6 +1436,218 @@ export async function upsertEventAction(input: {
   updateTag("events");
   updateTag("public-highlights");
   return {};
+}
+
+const REMINDER_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+export async function sendEventReminderAction(input: {
+  eventId: string;
+  audience: "all_members" | "registered_only";
+  customNote?: string;
+}): Promise<{ error?: string; sentCount?: number }> {
+  const session = await requireRole(
+    ["chapter_coordinator", "moderator", "super_admin"],
+    "/admin/events"
+  );
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const parsed = eventReminderSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error: parsed.error.issues[0]?.message ?? "Invalid reminder request.",
+    };
+  }
+
+  const { data: ev, error: evErr } = await supabase
+    .from("events")
+    .select("*")
+    .eq("id", parsed.data.eventId)
+    .single();
+
+  if (evErr || !ev) {
+    return { error: "Event not found." };
+  }
+
+  if (session.profile.role === "chapter_coordinator") {
+    const { data: chap } = ev.chapter_id
+      ? await supabase
+          .from("chapters")
+          .select("coordinator_id")
+          .eq("id", ev.chapter_id)
+          .single()
+      : { data: null };
+    if (!chap || chap.coordinator_id !== session.userId) {
+      return {
+        error: "You may only send reminders for chapters you coordinate.",
+      };
+    }
+  }
+
+  if (ev.status !== "published") {
+    return { error: "Reminders can only be sent for published events." };
+  }
+
+  const eventStartMs = new Date(ev.starts_at as string).getTime();
+  if (!Number.isFinite(eventStartMs) || eventStartMs <= Date.now()) {
+    return { error: "Cannot send a reminder for an event that has already started or passed." };
+  }
+
+  // Enforce 12-hour anti-spam cooldown per event
+  let lastReminderIso = (ev.last_reminder_sent_at as string | null) ?? null;
+  if (!lastReminderIso) {
+    const { data: recentLog } = await supabase
+      .from("moderation_logs")
+      .select("created_at")
+      .eq("target_table", "events")
+      .eq("target_id", ev.id)
+      .eq("action", "event_reminder_sent")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    lastReminderIso = (recentLog?.created_at as string | undefined) ?? null;
+  }
+
+  if (lastReminderIso) {
+    const elapsedMs = Date.now() - new Date(lastReminderIso).getTime();
+    if (elapsedMs >= 0 && elapsedMs < REMINDER_COOLDOWN_MS) {
+      const hoursLeft = Math.ceil((REMINDER_COOLDOWN_MS - elapsedMs) / 3600000);
+      return {
+        error: `A reminder was already sent recently for this event. Please wait ~${hoursLeft} hour(s) before reminding again.`,
+      };
+    }
+  }
+
+  const formattedDate = new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Kolkata",
+  }).format(new Date(ev.starts_at as string));
+
+  let chapterLabel = "";
+  if (ev.chapter_id) {
+    const { data: chap } = await supabase
+      .from("chapters")
+      .select("name")
+      .eq("id", ev.chapter_id)
+      .maybeSingle();
+    if (chap?.name) {
+      chapterLabel = ` · ${chap.name as string}`;
+    }
+  }
+
+  const daysUntil = Math.max(
+    0,
+    Math.ceil((eventStartMs - Date.now()) / (24 * 60 * 60 * 1000))
+  );
+  const urgencyLabel =
+    daysUntil === 0
+      ? "Today"
+      : daysUntil === 1
+      ? "Tomorrow"
+      : `In ${daysUntil} days`;
+
+  const noteText = parsed.data.customNote?.trim() ?? "";
+  const title = `Reminder (${urgencyLabel}): ${ev.title as string}`;
+  const body = noteText
+    ? `${formattedDate} · ${ev.location_summary as string}${chapterLabel} — ${noteText}`
+    : `${formattedDate} · ${ev.location_summary as string}${chapterLabel}`;
+  const linkUrl = `/events/${ev.slug as string}`;
+
+  let sentCount = 1;
+
+  if (parsed.data.audience === "registered_only") {
+    const { data: regs } = await supabase
+      .from("event_registrations")
+      .select("profile_id")
+      .eq("event_id", ev.id)
+      .not("profile_id", "is", null);
+
+    const recipientIds = [
+      ...new Set(
+        (regs ?? [])
+          .map((r) => r.profile_id as string)
+          .filter((id) => id !== session.userId)
+      ),
+    ];
+
+    if (recipientIds.length === 0) {
+      return {
+        error: "No signed-in registered attendees found for this event yet.",
+      };
+    }
+
+    await sendNotifications({
+      recipientIds,
+      type: "event_update",
+      title,
+      body,
+      linkUrl,
+    });
+    sentCount = recipientIds.length;
+  } else {
+    const broadcasted = await sendBroadcastNotification({
+      chapterId: null,
+      type: "event_update",
+      title,
+      body,
+      linkUrl,
+      createdBy: session.userId,
+    });
+
+    if (!broadcasted) {
+      if (!hasSupabaseServiceRole()) {
+        return {
+          error:
+            "Unable to send broadcast reminder right now. Ensure migration 0010 or SUPABASE_SERVICE_ROLE_KEY is configured.",
+        };
+      }
+      const admin = createSupabaseAdminClient();
+      const { data: activeProfiles } = await admin
+        .from("profiles")
+        .select("id")
+        .eq("status", "active");
+      const recipientIds = (activeProfiles ?? [])
+        .map((p) => p.id as string)
+        .filter((id) => id !== session.userId);
+      await sendNotifications({
+        recipientIds,
+        type: "event_update",
+        title,
+        body,
+        linkUrl,
+      });
+      sentCount = recipientIds.length;
+    }
+  }
+
+  // Record last_reminder_sent_at if migration 0010 column exists
+  const { error: stampErr } = await supabase
+    .from("events")
+    .update({ last_reminder_sent_at: new Date().toISOString() })
+    .eq("id", ev.id);
+  if (stampErr && !stampErr.message.includes("last_reminder_sent_at")) {
+    console.error("Failed updating last_reminder_sent_at:", stampErr.message);
+  }
+
+  await writeModerationLog({
+    actorId: session.userId,
+    action: "event_reminder_sent",
+    targetTable: "events",
+    targetId: ev.id as string,
+    reason: noteText || null,
+    metadata: {
+      audience: parsed.data.audience,
+      daysUntil,
+      sentCount,
+    },
+  });
+
+  revalidatePath("/admin/events");
+  revalidatePath("/notifications");
+  return { sentCount };
 }
 
 export async function toggleEventStatusAction(
@@ -1317,7 +1740,7 @@ export async function deleteEventAction(
 
   const { data: ev } = await supabase
     .from("events")
-    .select("id, chapter_id")
+    .select("id, chapter_id, cover_image_url")
     .eq("id", eventId)
     .single();
   if (!ev) return { error: "Event not found." };
@@ -1337,6 +1760,8 @@ export async function deleteEventAction(
 
   const { error } = await supabase.from("events").delete().eq("id", eventId);
   if (error) return { error: error.message };
+
+  await deleteCuratedAssetByUrl((ev.cover_image_url as string | null) ?? null);
 
   await writeModerationLog({
     actorId: session.userId,
@@ -1473,7 +1898,7 @@ export async function upsertResourceAction(input: {
   if (parsed.data.id) {
     const { data: prevResource } = await supabase
       .from("resources")
-      .select("is_published")
+      .select("is_published, document_url")
       .eq("id", parsed.data.id)
       .maybeSingle();
 
@@ -1482,6 +1907,13 @@ export async function upsertResourceAction(input: {
       .update(payload)
       .eq("id", parsed.data.id);
     if (error) return { error: error.message };
+
+    if (
+      prevResource?.document_url &&
+      prevResource.document_url !== payload.document_url
+    ) {
+      await deleteCuratedAssetByUrl(prevResource.document_url as string);
+    }
 
     await writeModerationLog({
       actorId: session.userId,
@@ -1596,11 +2028,21 @@ export async function deleteResourceAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: existingResource } = await supabase
+    .from("resources")
+    .select("document_url")
+    .eq("id", resourceId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from("resources")
     .delete()
     .eq("id", resourceId);
   if (error) return { error: error.message };
+
+  await deleteCuratedAssetByUrl(
+    (existingResource?.document_url as string | null) ?? null
+  );
 
   await writeModerationLog({
     actorId: session.userId,

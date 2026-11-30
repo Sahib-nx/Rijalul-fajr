@@ -1,8 +1,7 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { hasSupabasePublicEnv } from "@/lib/supabase/env";
-import { createTimedFetch } from "@/lib/supabase/fetch";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabasePublicClient } from "@/lib/supabase/public";
 import {
   DEV_PREVIEW_CHAPTERS,
   DEV_PREVIEW_EVENTS,
@@ -44,18 +43,8 @@ export const POST_IMAGE_COLUMNS =
 export const PUBLIC_PROFILE_COLUMNS =
   "id, safe_display_name, avatar_url, district, role, is_minor_managed";
 
-const publicTimedFetch = createTimedFetch(8000);
-
 function createPublicClient(): SupabaseClient | null {
-  if (!hasSupabasePublicEnv()) return null;
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      global: { fetch: publicTimedFetch },
-      auth: { autoRefreshToken: false, persistSession: false },
-    }
-  );
+  return createSupabasePublicClient();
 }
 
 export interface GalleryPhotoItem {
@@ -612,7 +601,89 @@ const getPublicGalleryPhotosCached = unstable_cache(
         };
       }
 
-      // Query approved posts that actually have at least one image via !inner join
+      const sinceIso =
+        dateRange === "7d"
+          ? new Date(Date.now() - 7 * 86400 * 1000).toISOString()
+          : dateRange === "30d"
+          ? new Date(Date.now() - 30 * 86400 * 1000).toISOString()
+          : dateRange === "90d"
+          ? new Date(Date.now() - 90 * 86400 * 1000).toISOString()
+          : null;
+
+      const validCategory =
+        category && category in POST_CATEGORY_LABELS ? category : null;
+
+      const galleryRpc = await supabase.rpc("get_public_gallery_page", {
+        p_chapter_slug: matchedChapter?.slug ?? null,
+        p_category: validCategory,
+        p_since: sinceIso,
+        p_limit: pageSize,
+        p_offset: from,
+      });
+
+      if (!galleryRpc.error && Array.isArray(galleryRpc.data)) {
+        type GalleryRpcRow = {
+          image_id: string;
+          post_id: string;
+          storage_path: string;
+          thumbnail_path: string;
+          width: number | null;
+          height: number | null;
+          published_at: string;
+          caption: string;
+          activity_category: PostCategory | null;
+          chapter_id: string;
+          chapter_slug: string;
+          chapter_name: string;
+          chapter_district: string;
+          author_name: string;
+          total_count: number | string;
+        };
+
+        const rows = galleryRpc.data as GalleryRpcRow[];
+        const photos: GalleryPhotoItem[] = rows.map((row) => {
+          const { data: fullUrl } = supabase.storage
+            .from("community-media-public")
+            .getPublicUrl(row.storage_path);
+          const { data: thumbUrl } = supabase.storage
+            .from("community-media-public")
+            .getPublicUrl(row.thumbnail_path);
+
+          return {
+            id: row.image_id,
+            postId: row.post_id,
+            thumbnailUrl: thumbUrl.publicUrl,
+            fullUrl: fullUrl.publicUrl,
+            width: row.width,
+            height: row.height,
+            publishedAt: row.published_at,
+            caption: row.caption,
+            category: row.activity_category ?? null,
+            chapter: {
+              id: row.chapter_id,
+              slug: row.chapter_slug,
+              name: row.chapter_name,
+              district: row.chapter_district,
+            },
+            authorName: row.author_name || "Community Member",
+          };
+        });
+
+        const totalCount =
+          rows.length > 0 ? Number(rows[0].total_count) || rows.length : 0;
+
+        if (totalCount > 0 || page > 1 || !isDevPreviewEnabled()) {
+          return {
+            photos,
+            totalCount,
+            hasMore: from + photos.length < totalCount,
+            chapters,
+            isPreview: false,
+          };
+        }
+      }
+
+      // Fallback path when migration 0010 is not yet applied
       let postQ = supabase
         .from("posts")
         .select(
@@ -626,25 +697,12 @@ const getPublicGalleryPhotosCached = unstable_cache(
         postQ = postQ.eq("chapter_id", matchedChapter.id);
       }
 
-      if (category && category in POST_CATEGORY_LABELS) {
-        postQ = postQ.eq("activity_category", category as PostCategory);
+      if (validCategory) {
+        postQ = postQ.eq("activity_category", validCategory as PostCategory);
       }
 
-      if (dateRange === "7d") {
-        postQ = postQ.gte(
-          "published_at",
-          new Date(Date.now() - 7 * 86400 * 1000).toISOString()
-        );
-      } else if (dateRange === "30d") {
-        postQ = postQ.gte(
-          "published_at",
-          new Date(Date.now() - 30 * 86400 * 1000).toISOString()
-        );
-      } else if (dateRange === "90d") {
-        postQ = postQ.gte(
-          "published_at",
-          new Date(Date.now() - 90 * 86400 * 1000).toISOString()
-        );
+      if (sinceIso) {
+        postQ = postQ.gte("published_at", sinceIso);
       }
 
       const { data: postRows, error } = await postQ;

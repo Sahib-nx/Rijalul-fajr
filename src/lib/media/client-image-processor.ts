@@ -113,3 +113,23 @@ export async function processImageForUpload(
     compressedSize: main.blob.size + thumb.blob.size,
   };
 }
+
+/**
+ * Compresses an event cover image client-side to WebP (max 1600px) so curated
+ * covers stay lightweight (~100-250 KB) under free-tier storage & egress caps.
+ */
+export async function processCoverImageForUpload(file: File): Promise<File> {
+  if (!ALLOWED_INPUT_TYPES.has(file.type)) {
+    throw new Error(
+      `Unsupported file "${file.name}". Only JPEG, PNG, and WebP images are permitted.`
+    );
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error(`"${file.name}" exceeds the 10 MB maximum upload limit.`);
+  }
+
+  const img = await loadImageElement(file);
+  const { blob } = await renderResizedWebP(img, MAX_DIMENSION, 0.84);
+  const baseName = file.name.replace(/\.[^/.]+$/, "") || "event-cover";
+  return new File([blob], `${baseName}.webp`, { type: "image/webp" });
+}

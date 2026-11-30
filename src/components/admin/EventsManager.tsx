@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
+import { BellRing } from "lucide-react";
 import type { Chapter, EventItem } from "@/lib/types/database";
 import {
   deleteEventAction,
   deleteEventRegistrationAction,
+  sendEventReminderAction,
   toggleEventStatusAction,
   upsertEventAction,
 } from "@/app/(admin)/actions";
 import { useToast } from "@/components/providers/ToastProvider";
+import { processCoverImageForUpload } from "@/lib/media/client-image-processor";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable } from "@/components/ui/DataTable";
@@ -36,6 +39,15 @@ function slugify(value: string) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
+
+const REMINDER_OFFSET_OPTIONS: Array<{ day: number; label: string }> = [
+  { day: 5, label: "5 days before" },
+  { day: 4, label: "4 days before" },
+  { day: 3, label: "3 days before" },
+  { day: 2, label: "2 days before" },
+  { day: 1, label: "1 day before" },
+  { day: 0, label: "Same day (morning)" },
+];
 
 export function EventsManager({
   events,
@@ -72,6 +84,7 @@ export function EventsManager({
   const [status, setStatus] = useState<"draft" | "published" | "cancelled">(
     "published"
   );
+  const [reminderDaysBefore, setReminderDaysBefore] = useState<number[]>([5, 1]);
 
   const [regEventFilter, setRegEventFilter] = useState("");
   const [confirmDeleteEvent, setConfirmDeleteEvent] =
@@ -79,6 +92,19 @@ export function EventsManager({
   const [confirmDeleteRegId, setConfirmDeleteRegId] = useState<string | null>(
     null
   );
+  const [reminderTarget, setReminderTarget] = useState<EventItem | null>(null);
+  const [reminderAudience, setReminderAudience] = useState<
+    "all_members" | "registered_only"
+  >("all_members");
+  const [reminderNote, setReminderNote] = useState("");
+
+  function toggleReminderDay(day: number) {
+    setReminderDaysBefore((prev) =>
+      prev.includes(day)
+        ? prev.filter((d) => d !== day)
+        : [...prev, day].sort((a, b) => b - a)
+    );
+  }
 
   function loadForEdit(ev: EventItem) {
     setEditingId(ev.id);
@@ -92,6 +118,7 @@ export function EventsManager({
     setCoverImageUrl(ev.cover_image_url ?? "");
     setRegistrationRequired(ev.registration_required);
     setStatus(ev.status);
+    setReminderDaysBefore(ev.reminder_days_before ?? [5, 1]);
   }
 
   function resetForm() {
@@ -106,6 +133,7 @@ export function EventsManager({
     setCoverImageUrl("");
     setRegistrationRequired(false);
     setStatus("published");
+    setReminderDaysBefore([5, 1]);
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -124,6 +152,7 @@ export function EventsManager({
           coverImageUrl,
           registrationRequired,
           status,
+          reminderDaysBefore,
         });
         if (res.error) {
           toast({ title: "Event error", description: res.error, type: "error" });
@@ -150,9 +179,10 @@ export function EventsManager({
     if (!file) return;
     setUploadingCover(true);
     try {
+      const optimizedCover = await processCoverImageForUpload(file);
       const fd = new FormData();
       fd.append("kind", "event_cover");
-      fd.append("file", file);
+      fd.append("file", optimizedCover);
       const res = await fetch("/api/admin/curated-upload", {
         method: "POST",
         body: fd,
@@ -247,6 +277,50 @@ export function EventsManager({
         toast({
           title: "Connection error",
           description: "Unable to remove registration right now.",
+          type: "error",
+        });
+      }
+    });
+  }
+
+  function openReminderModal(ev: EventItem) {
+    setReminderTarget(ev);
+    setReminderAudience("all_members");
+    setReminderNote("");
+  }
+
+  function executeSendReminder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!reminderTarget) return;
+    startTransition(async () => {
+      try {
+        const res = await sendEventReminderAction({
+          eventId: reminderTarget.id,
+          audience: reminderAudience,
+          customNote: reminderNote,
+        });
+        if (res.error) {
+          toast({
+            title: "Reminder not sent",
+            description: res.error,
+            type: "error",
+          });
+          return;
+        }
+        setReminderTarget(null);
+        setReminderNote("");
+        toast({
+          title: "Event reminder sent",
+          description:
+            reminderAudience === "registered_only"
+              ? `Notified ${res.sentCount ?? 0} registered attendee(s).`
+              : "Broadcast reminder delivered to active community members.",
+          type: "success",
+        });
+      } catch {
+        toast({
+          title: "Connection error",
+          description: "Unable to send event reminder right now.",
           type: "error",
         });
       }
@@ -423,6 +497,61 @@ export function EventsManager({
           Require advance registration on event page
         </label>
 
+        <div className="rounded-xl border border-[#183D32]/12 bg-[#F3F1E8]/55 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-[#183D32]">
+                Automatic Pre-Event Reminders
+              </p>
+              <p className="text-[11px] text-[#4D5E57]">
+                Notifications clear automatically after 5 days. Pick when to
+                re-notify members automatically (daily check at 07:30 AM IST), or
+                use manual reminders below.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReminderDaysBefore([5, 1])}
+                className="rounded-lg border border-[#183D32]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-[#183D32] hover:bg-[#DCE6DE]/50"
+              >
+                Recommended (5d &amp; 1d)
+              </button>
+              <button
+                type="button"
+                onClick={() => setReminderDaysBefore([5, 4, 3, 2, 1, 0])}
+                className="rounded-lg border border-[#183D32]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-[#183D32] hover:bg-[#DCE6DE]/50"
+              >
+                Daily (last 5 days)
+              </button>
+              <button
+                type="button"
+                onClick={() => setReminderDaysBefore([])}
+                className="rounded-lg border border-[#183D32]/20 bg-white px-2.5 py-1 text-[11px] font-medium text-[#4D5E57] hover:bg-white"
+              >
+                Manual only
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {REMINDER_OFFSET_OPTIONS.map((opt) => (
+              <label
+                key={opt.day}
+                className="inline-flex items-center gap-1.5 text-xs text-[#183D32] cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={reminderDaysBefore.includes(opt.day)}
+                  onChange={() => toggleReminderDay(opt.day)}
+                  className="h-3.5 w-3.5 rounded border-[#183D32]/30"
+                />
+                {opt.label}
+              </label>
+            ))}
+          </div>
+        </div>
+
         <Button type="submit" loading={pending}>
           {editingId ? "Update Event" : "Save Event"}
         </Button>
@@ -447,6 +576,17 @@ export function EventsManager({
                   <p className="text-[11px] text-[#4D5E57]">
                     {ev.location_summary}
                   </p>
+                  {ev.last_reminder_sent_at && (
+                    <p className="mt-0.5 text-[11px] text-[#8A6D3B]">
+                      Last reminded{" "}
+                      {new Intl.DateTimeFormat("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      }).format(new Date(ev.last_reminder_sent_at))}
+                    </p>
+                  )}
                 </div>
               ),
             },
@@ -486,8 +626,23 @@ export function EventsManager({
               key: "actions",
               header: "Actions",
               className: "text-right",
-              render: (ev) => (
+              render: (ev) => {
+                const isUpcomingPublished =
+                  ev.status === "published" &&
+                  new Date(ev.starts_at).getTime() > Date.now();
+                return (
                 <div className="flex flex-wrap justify-end gap-1.5">
+                  {isUpcomingPublished && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openReminderModal(ev)}
+                    >
+                      <BellRing className="h-3.5 w-3.5" />
+                      Remind
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"
@@ -530,7 +685,8 @@ export function EventsManager({
                     Delete
                   </Button>
                 </div>
-              ),
+                );
+              },
             },
           ]}
         />
@@ -624,6 +780,89 @@ export function EventsManager({
           if (confirmDeleteRegId) executeDeleteRegistration(confirmDeleteRegId);
         }}
       />
+
+      {reminderTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#17221E]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="event-reminder-dialog-title"
+        >
+          <form
+            onSubmit={executeSendReminder}
+            className="w-full max-w-md rounded-2xl border border-[#183D32]/15 bg-white p-6 shadow-xl space-y-4"
+          >
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C6A66A]">
+                Event Reminder
+              </p>
+              <h3
+                id="event-reminder-dialog-title"
+                className="mt-1 font-serif text-xl font-semibold text-[#183D32]"
+              >
+                {reminderTarget.title}
+              </h3>
+              <p className="mt-1 text-xs text-[#4D5E57]">
+                Sends a fresh notification (retained for 5 days). A 12-hour
+                cooldown applies per event to prevent accidental duplicate
+                alerts.
+              </p>
+            </div>
+
+            <div>
+              <FieldLabel htmlFor="rem-audience">Audience</FieldLabel>
+              <SelectInput
+                id="rem-audience"
+                value={reminderAudience}
+                onChange={(e) =>
+                  setReminderAudience(
+                    e.target.value as "all_members" | "registered_only"
+                  )
+                }
+              >
+                <option value="all_members">
+                  All active community members (1 broadcast row)
+                </option>
+                {reminderTarget.registration_required && (
+                  <option value="registered_only">
+                    Signed-in registered attendees only
+                  </option>
+                )}
+              </SelectInput>
+            </div>
+
+            <div>
+              <FieldLabel htmlFor="rem-note">
+                Optional Note for Members
+              </FieldLabel>
+              <TextareaInput
+                id="rem-note"
+                rows={3}
+                maxLength={240}
+                value={reminderNote}
+                onChange={(e) => setReminderNote(e.target.value)}
+                placeholder="e.g. Please arrive 15 minutes before Fajr Iqamah."
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                onClick={() => setReminderTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" loading={pending}>
+                <BellRing className="h-3.5 w-3.5" />
+                Send Reminder
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

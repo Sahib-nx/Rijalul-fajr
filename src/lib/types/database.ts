@@ -146,6 +146,9 @@ export interface EventItem {
   registration_required: boolean;
   max_capacity: number | null;
   status: EventStatus;
+  reminder_days_before?: number[];
+  reminder_sent_days?: number[];
+  last_reminder_sent_at?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

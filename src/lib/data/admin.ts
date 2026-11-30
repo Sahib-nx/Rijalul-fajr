@@ -56,38 +56,8 @@ export async function getAdminOverviewMetrics(): Promise<{
     };
   }
 
-  const nowIso = new Date().toISOString();
-
-  const [
-    membersCount,
-    chaptersStatusRows,
-    pendingPostsCount,
-    upcomingEventsCount,
-    pendingJoinCount,
-    openReportsCount,
-    storageRows,
-    logsRows,
-  ] = await Promise.all([
-    supabase.from("profiles").select("id", { count: "exact", head: true }),
-    supabase.from("chapters").select("status"),
-    supabase
-      .from("posts")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "pending"),
-    supabase
-      .from("events")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "published")
-      .gte("starts_at", nowIso),
-    supabase
-      .from("join_requests")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "pending"),
-    supabase
-      .from("reports")
-      .select("id", { count: "exact", head: true })
-      .in("status", ["open", "under_review"]),
-    supabase.from("post_images").select("file_size_bytes"),
+  const [statsRpc, logsRows] = await Promise.all([
+    supabase.rpc("get_admin_overview_stats").maybeSingle(),
     supabase
       .from("moderation_logs")
       .select("id, actor_id, action, target_table, reason, created_at")
@@ -95,30 +65,122 @@ export async function getAdminOverviewMetrics(): Promise<{
       .limit(10),
   ]);
 
-  const chapterList = chaptersStatusRows.data ?? [];
-  const totalChapters = chapterList.length;
-  const activeChapters = chapterList.filter((c) => c.status === "active").length;
-
-  const storageBytesUsed = (storageRows.data ?? []).reduce(
-    (sum, r) => sum + (Number(r.file_size_bytes) || 0),
-    0
-  );
-
-  const rawLogs = logsRows.data ?? [];
-  const primaryError =
-    membersCount.error ??
-    chaptersStatusRows.error ??
-    pendingPostsCount.error ??
-    upcomingEventsCount.error ??
-    pendingJoinCount.error ??
-    openReportsCount.error ??
-    storageRows.error ??
-    logsRows.error;
-  if (primaryError) {
+  if (logsRows.error) {
     throw new Error(
-      `Unable to load admin overview metrics: ${primaryError.message}`
+      `Unable to load admin overview metrics: ${logsRows.error.message}`
     );
   }
+
+  type OverviewStatsRow = {
+    total_members: number | string;
+    active_chapters: number | string;
+    total_chapters: number | string;
+    pending_posts: number | string;
+    upcoming_events: number | string;
+    pending_join_requests: number | string;
+    open_reports: number | string;
+    storage_bytes_used: number | string;
+  };
+
+  let metrics: AdminOverviewMetrics;
+  const rpcRow = statsRpc.data as OverviewStatsRow | null;
+
+  if (!statsRpc.error && rpcRow) {
+    metrics = {
+      totalMembers: Number(rpcRow.total_members) || 0,
+      activeChapters: Number(rpcRow.active_chapters) || 0,
+      totalChapters: Number(rpcRow.total_chapters) || 0,
+      pendingPosts: Number(rpcRow.pending_posts) || 0,
+      upcomingEvents: Number(rpcRow.upcoming_events) || 0,
+      pendingJoinRequests: Number(rpcRow.pending_join_requests) || 0,
+      openReports: Number(rpcRow.open_reports) || 0,
+      storageBytesUsed: Number(rpcRow.storage_bytes_used) || 0,
+      storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
+    };
+  } else {
+    const nowIso = new Date().toISOString();
+    const [
+      membersCount,
+      chaptersStatusRows,
+      pendingPostsCount,
+      upcomingEventsCount,
+      pendingJoinCount,
+      openReportsCount,
+      storageRpc,
+    ] = await Promise.all([
+      supabase.from("profiles").select("id", { count: "exact", head: true }),
+      supabase.from("chapters").select("status"),
+      supabase
+        .from("posts")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending"),
+      supabase
+        .from("events")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "published")
+        .gte("starts_at", nowIso),
+      supabase
+        .from("join_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending"),
+      supabase
+        .from("reports")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["open", "under_review"]),
+      supabase.rpc("get_total_media_storage_bytes"),
+    ]);
+
+    const chapterList = chaptersStatusRows.data ?? [];
+    const totalChapters = chapterList.length;
+    const activeChapters = chapterList.filter((c) => c.status === "active").length;
+
+    let storageBytesUsed =
+      typeof storageRpc.data === "number" || typeof storageRpc.data === "string"
+        ? Number(storageRpc.data) || 0
+        : null;
+
+    if (storageRpc.error || storageBytesUsed === null) {
+      const { data: storageRows, error: storageRowsErr } = await supabase
+        .from("post_images")
+        .select("file_size_bytes");
+      if (storageRowsErr) {
+        throw new Error(
+          `Unable to load admin overview metrics: ${storageRowsErr.message}`
+        );
+      }
+      storageBytesUsed = (storageRows ?? []).reduce(
+        (sum, r) => sum + (Number(r.file_size_bytes) || 0),
+        0
+      );
+    }
+
+    const primaryError =
+      membersCount.error ??
+      chaptersStatusRows.error ??
+      pendingPostsCount.error ??
+      upcomingEventsCount.error ??
+      pendingJoinCount.error ??
+      openReportsCount.error;
+    if (primaryError) {
+      throw new Error(
+        `Unable to load admin overview metrics: ${primaryError.message}`
+      );
+    }
+
+    metrics = {
+      totalMembers: membersCount.count ?? 0,
+      activeChapters,
+      totalChapters,
+      pendingPosts: pendingPostsCount.count ?? 0,
+      upcomingEvents: upcomingEventsCount.count ?? 0,
+      pendingJoinRequests: pendingJoinCount.count ?? 0,
+      openReports: openReportsCount.count ?? 0,
+      storageBytesUsed,
+      storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
+    };
+  }
+
+  const rawLogs = logsRows.data ?? [];
   const actorIds = [...new Set(rawLogs.map((l) => l.actor_id as string))];
   const actorMap = new Map<string, string>();
 
@@ -133,17 +195,7 @@ export async function getAdminOverviewMetrics(): Promise<{
   }
 
   return {
-    metrics: {
-      totalMembers: membersCount.count ?? 0,
-      activeChapters,
-      totalChapters,
-      pendingPosts: pendingPostsCount.count ?? 0,
-      upcomingEvents: upcomingEventsCount.count ?? 0,
-      pendingJoinRequests: pendingJoinCount.count ?? 0,
-      openReports: openReportsCount.count ?? 0,
-      storageBytesUsed,
-      storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
-    },
+    metrics,
     recentLogs: rawLogs.map((l) => ({
       id: l.id as string,
       action: l.action as string,
@@ -155,19 +207,30 @@ export async function getAdminOverviewMetrics(): Promise<{
   };
 }
 
-export async function getAdminMembers(filters?: {
+export async function getAdminMembersPaginated(filters?: {
   search?: string;
   role?: string;
   status?: string;
-}): Promise<Profile[]> {
+  page?: number;
+  pageSize?: number;
+}): Promise<{
+  members: Profile[];
+  totalCount: number;
+  hasMore: boolean;
+}> {
   const supabase = await createSupabaseServerClient();
-  if (!supabase) return [];
+  if (!supabase) return { members: [], totalCount: 0, hasMore: false };
+
+  const page = Math.max(1, filters?.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, filters?.pageSize ?? 50));
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
 
   let q = supabase
     .from("profiles")
-    .select("*")
+    .select("*", { count: "exact" })
     .order("created_at", { ascending: false })
-    .limit(60);
+    .range(from, to);
 
   if (filters?.search?.trim()) {
     const clean = filters.search.trim().replace(/[%_,()]/g, "");
@@ -192,11 +255,30 @@ export async function getAdminMembers(filters?: {
     q = q.eq("status", filters.status);
   }
 
-  const { data, error } = await q;
+  const { data, count, error } = await q;
   if (error) {
     throw new Error(`Unable to load member records: ${error.message}`);
   }
-  return (data ?? []) as Profile[];
+  const members = (data ?? []) as Profile[];
+  const totalCount = count ?? members.length;
+  return {
+    members,
+    totalCount,
+    hasMore: from + members.length < totalCount,
+  };
+}
+
+export async function getAdminMembers(filters?: {
+  search?: string;
+  role?: string;
+  status?: string;
+}): Promise<Profile[]> {
+  const { members } = await getAdminMembersPaginated({
+    ...filters,
+    page: 1,
+    pageSize: 60,
+  });
+  return members;
 }
 
 export async function getAdminChaptersAndRequests(

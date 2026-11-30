@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const MEDIA_QUOTAS = {
@@ -78,6 +79,11 @@ export interface MediaProvider {
     thumbnailPath: string
   ): Promise<void>;
   deletePair(
+    bucket: "community-media-pending" | "community-media-public",
+    storagePath: string,
+    thumbnailPath: string
+  ): Promise<void>;
+  safeDeletePairIfUnreferenced(
     bucket: "community-media-pending" | "community-media-public",
     storagePath: string,
     thumbnailPath: string
@@ -228,6 +234,45 @@ class SupabaseMediaProvider implements MediaProvider {
   ): Promise<void> {
     const admin = createSupabaseAdminClient();
     await admin.storage.from(bucket).remove([storagePath, thumbnailPath]);
+  }
+
+  /**
+   * Deletes storage objects only after confirming no remaining `post_images`
+   * row references either path in the same bucket.
+   */
+  async safeDeletePairIfUnreferenced(
+    bucket: "community-media-pending" | "community-media-public",
+    storagePath: string,
+    thumbnailPath: string
+  ): Promise<void> {
+    const db = hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : await createSupabaseServerClient();
+    if (!db) return;
+
+    const paths = [...new Set([storagePath, thumbnailPath].filter(Boolean))];
+    if (paths.length === 0) return;
+
+    const toDelete: string[] = [];
+    for (const p of paths) {
+      const { count, error } = await db
+        .from("post_images")
+        .select("id", { count: "exact", head: true })
+        .eq("storage_bucket", bucket)
+        .or(`storage_path.eq.${p},thumbnail_path.eq.${p}`);
+      if (!error && (count ?? 0) === 0) {
+        toDelete.push(p);
+      }
+    }
+
+    if (toDelete.length === 0) return;
+
+    if (hasSupabaseServiceRole()) {
+      const admin = createSupabaseAdminClient();
+      await admin.storage.from(bucket).remove(toDelete);
+    } else if (bucket === PENDING_BUCKET) {
+      await db.storage.from(PENDING_BUCKET).remove(toDelete);
+    }
   }
 }
 

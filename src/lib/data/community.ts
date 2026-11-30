@@ -156,35 +156,58 @@ export async function getCommunityFeed(params: {
         const pagePosts = rows.slice(0, PAGE_SIZE);
         const postIds = pagePosts.map((p) => p.id);
 
-        const [
-          hydrated,
-          { data: reactionsData },
-          { data: commentsData },
-        ] = await Promise.all([
+        const [hydrated, engagementRpc] = await Promise.all([
           hydratePublicPosts(supabase, pagePosts),
-          supabase
-            .from("reactions")
-            .select("post_id, profile_id")
-            .in("post_id", postIds),
-          supabase
-            .from("comments")
-            .select("post_id")
-            .in("post_id", postIds)
-            .eq("status", "approved"),
+          supabase.rpc("get_post_engagement_counts", { p_post_ids: postIds }),
         ]);
 
         const reactionCounts = new Map<string, number>();
-        const viewerReacted = new Set<string>();
-        for (const r of reactionsData ?? []) {
-          reactionCounts.set(r.post_id, (reactionCounts.get(r.post_id) ?? 0) + 1);
-          if (params.viewerId && r.profile_id === params.viewerId) {
-            viewerReacted.add(r.post_id);
-          }
-        }
-
         const commentCounts = new Map<string, number>();
-        for (const c of commentsData ?? []) {
-          commentCounts.set(c.post_id, (commentCounts.get(c.post_id) ?? 0) + 1);
+        const viewerReacted = new Set<string>();
+
+        if (!engagementRpc.error && Array.isArray(engagementRpc.data)) {
+          for (const row of engagementRpc.data as Array<{
+            post_id: string;
+            reaction_count: number | string;
+            comment_count: number | string;
+            viewer_has_reacted: boolean;
+          }>) {
+            reactionCounts.set(row.post_id, Number(row.reaction_count) || 0);
+            commentCounts.set(row.post_id, Number(row.comment_count) || 0);
+            if (row.viewer_has_reacted) {
+              viewerReacted.add(row.post_id);
+            }
+          }
+        } else {
+          const [{ data: reactionsData }, { data: commentsData }] =
+            await Promise.all([
+              supabase
+                .from("reactions")
+                .select("post_id, profile_id")
+                .in("post_id", postIds),
+              supabase
+                .from("comments")
+                .select("post_id")
+                .in("post_id", postIds)
+                .eq("status", "approved"),
+            ]);
+
+          for (const r of reactionsData ?? []) {
+            reactionCounts.set(
+              r.post_id,
+              (reactionCounts.get(r.post_id) ?? 0) + 1
+            );
+            if (params.viewerId && r.profile_id === params.viewerId) {
+              viewerReacted.add(r.post_id);
+            }
+          }
+
+          for (const c of commentsData ?? []) {
+            commentCounts.set(
+              c.post_id,
+              (commentCounts.get(c.post_id) ?? 0) + 1
+            );
+          }
         }
 
         return {
@@ -313,18 +336,62 @@ export async function getUserNotifications(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return [];
 
-  const { data, error } = await supabase
-    .from("notifications")
-    .select("id, recipient_id, type, title, body, link_url, is_read, created_at")
-    .eq("recipient_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(40);
+  const fiveDaysAgo = new Date(
+    Date.now() - 5 * 24 * 60 * 60 * 1000
+  ).toISOString();
 
-  if (error) {
-    throw new Error(`Unable to load notifications: ${error.message}`);
+  const [personalRes, broadcastRes, readsRes] = await Promise.all([
+    supabase
+      .from("notifications")
+      .select("id, recipient_id, type, title, body, link_url, is_read, created_at")
+      .eq("recipient_id", userId)
+      .gte("created_at", fiveDaysAgo)
+      .order("created_at", { ascending: false })
+      .limit(40),
+    supabase
+      .from("broadcast_notifications")
+      .select("id, type, title, body, link_url, created_at")
+      .gte("created_at", fiveDaysAgo)
+      .order("created_at", { ascending: false })
+      .limit(40),
+    supabase
+      .from("broadcast_notification_reads")
+      .select("broadcast_id")
+      .eq("profile_id", userId),
+  ]);
+
+  if (personalRes.error) {
+    throw new Error(`Unable to load notifications: ${personalRes.error.message}`);
   }
 
-  return (data ?? []) as NotificationItem[];
+  const personal = (personalRes.data ?? []) as NotificationItem[];
+
+  if (broadcastRes.error) {
+    // Graceful fallback before migration 0010 is applied
+    return personal;
+  }
+
+  const readSet = new Set(
+    (readsRes.data ?? []).map((r) => r.broadcast_id as string)
+  );
+
+  const broadcasts: NotificationItem[] = (broadcastRes.data ?? []).map((b) => ({
+    id: b.id as string,
+    recipient_id: userId,
+    type: b.type as NotificationItem["type"],
+    title: b.title as string,
+    body: b.body as string,
+    link_url: (b.link_url as string | null) ?? null,
+    is_read: readSet.has(b.id as string),
+    created_at: b.created_at as string,
+  }));
+
+  return [...personal, ...broadcasts]
+    .sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    )
+    .slice(0, 40);
 }
 
 export async function getUserOwnPosts(userId: string): Promise<Post[]> {

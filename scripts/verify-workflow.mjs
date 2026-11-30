@@ -101,6 +101,7 @@ function runOfflineUnitChecks() {
   const m3 = fs.readFileSync(path.resolve("supabase/migrations/0003_storage_buckets.sql"), "utf8");
   const m4 = fs.readFileSync(path.resolve("supabase/migrations/0004_author_guards_and_storage_sync.sql"), "utf8");
   const m7 = fs.readFileSync(path.resolve("supabase/migrations/0007_join_request_applicant_and_policies.sql"), "utf8");
+  const m10 = fs.readFileSync(path.resolve("supabase/migrations/0010_scalability_optimizations.sql"), "utf8");
 
   assert.ok(m1.includes("guard_profile_privileged_columns"), "Profile role guard trigger must exist");
   assert.ok(m1.includes("enforce_max_post_images"), "Max 4 post images trigger must exist");
@@ -108,6 +109,20 @@ function runOfflineUnitChecks() {
   assert.ok(m3.includes("community-media-pending") && m3.includes("false"), "Pending bucket must be private");
   assert.ok(m4.includes("guard_post_moderation_columns"), "Post moderation guard trigger must exist");
   assert.ok(m7.includes("applicant_id") && m7.includes("revoke insert on public.join_requests from anon"), "Migration 0007 must enforce sign-in and applicant_id");
+  assert.ok(
+    m10.includes("broadcast_notifications") &&
+      m10.includes("get_post_engagement_counts") &&
+      m10.includes("get_total_media_storage_bytes") &&
+      m10.includes("get_admin_overview_stats") &&
+      m10.includes("get_public_gallery_page") &&
+      m10.includes("idx_notifications_created_at") &&
+      m10.includes("is_active_staff") &&
+      m10.includes("interval '5 days'") &&
+      m10.includes("rijal_cleanup_expired_notifications_daily") &&
+      m10.includes("dispatch_due_event_reminders") &&
+      m10.includes("reminder_days_before"),
+    "Migration 0010 must define broadcast notifications, 5-day retention + pg_cron schedule, event reminders, staff guards, indexes, and scalar/aggregation/gallery/admin RPCs"
+  );
 
   console.log("✓ Part A passed: All offline security, magic-byte, and safeguarding checks passed.\n");
 }

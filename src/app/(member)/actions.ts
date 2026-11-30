@@ -74,17 +74,15 @@ export async function rollbackFailedPostAction(postId: string): Promise<void> {
   }
 
   const images = (post.images ?? []) as PostImage[];
-  if (hasSupabaseServiceRole()) {
-    for (const img of images) {
-      await mediaService.deletePair(
-        img.storage_bucket,
-        img.storage_path,
-        img.thumbnail_path
-      );
-    }
-  }
-
   await supabase.from("posts").delete().eq("id", postId);
+
+  for (const img of images) {
+    await mediaService.safeDeletePairIfUnreferenced(
+      img.storage_bucket,
+      img.storage_path,
+      img.thumbnail_path
+    );
+  }
 }
 
 export async function editOwnPendingPostAction(
@@ -146,20 +144,6 @@ export async function deleteOwnPostAction(
   }
 
   const images = (post.images ?? []) as PostImage[];
-  for (const img of images) {
-    if (img.storage_bucket === "community-media-pending") {
-      await supabase.storage
-        .from("community-media-pending")
-        .remove([img.storage_path, img.thumbnail_path]);
-    } else if (hasSupabaseServiceRole()) {
-      await mediaService.deletePair(
-        img.storage_bucket,
-        img.storage_path,
-        img.thumbnail_path
-      );
-    }
-  }
-
   const { error } = await supabase
     .from("posts")
     .delete()
@@ -167,6 +151,14 @@ export async function deleteOwnPostAction(
     .eq("author_id", session.userId);
 
   if (error) return { error: error.message };
+
+  for (const img of images) {
+    await mediaService.safeDeletePairIfUnreferenced(
+      img.storage_bucket,
+      img.storage_path,
+      img.thumbnail_path
+    );
+  }
 
   revalidatePath("/profile");
   revalidatePath("/community");
@@ -442,14 +434,30 @@ export async function markNotificationReadAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { error } = await supabase
+  const { data: updatedPersonal, error } = await supabase
     .from("notifications")
     .update({ is_read: true })
     .eq("id", notificationId)
-    .eq("recipient_id", session.userId);
+    .eq("recipient_id", session.userId)
+    .select("id");
 
   if (error) {
     return { error: error.message };
+  }
+
+  if (!updatedPersonal || updatedPersonal.length === 0) {
+    const { error: readErr } = await supabase
+      .from("broadcast_notification_reads")
+      .upsert(
+        {
+          broadcast_id: notificationId,
+          profile_id: session.userId,
+        },
+        { onConflict: "broadcast_id,profile_id", ignoreDuplicates: true }
+      );
+    if (readErr && !readErr.message.includes("broadcast_notification_reads")) {
+      return { error: readErr.message };
+    }
   }
 
   revalidatePath("/notifications");
@@ -463,14 +471,17 @@ export async function markAllNotificationsReadAction(): Promise<{
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { error } = await supabase
-    .from("notifications")
-    .update({ is_read: true })
-    .eq("recipient_id", session.userId)
-    .eq("is_read", false);
+  const rpcRes = await supabase.rpc("mark_all_notifications_read");
+  if (rpcRes.error) {
+    const { error } = await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("recipient_id", session.userId)
+      .eq("is_read", false);
 
-  if (error) {
-    return { error: error.message };
+    if (error) {
+      return { error: error.message };
+    }
   }
 
   revalidatePath("/notifications");

@@ -43,7 +43,7 @@ export const getSessionContext = cache(
 
     if (!user) return null;
 
-    const [{ data: profile }, { count }] = await Promise.all([
+    const [{ data: profile }, unreadRpc] = await Promise.all([
       supabase
         .from("profiles")
         .select(
@@ -51,20 +51,32 @@ export const getSessionContext = cache(
         )
         .eq("id", user.id)
         .single(),
-      supabase
-        .from("notifications")
-        .select("id", { count: "exact", head: true })
-        .eq("recipient_id", user.id)
-        .eq("is_read", false),
+      supabase.rpc("get_user_unread_notification_count"),
     ]);
 
     if (!profile) return null;
+
+    let unreadNotifications =
+      typeof unreadRpc.data === "number" ? unreadRpc.data : null;
+
+    if (unreadRpc.error || unreadNotifications === null) {
+      const fiveDaysAgo = new Date(
+        Date.now() - 5 * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const { count } = await supabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("recipient_id", user.id)
+        .eq("is_read", false)
+        .gte("created_at", fiveDaysAgo);
+      unreadNotifications = count ?? 0;
+    }
 
     return {
       userId: user.id,
       email: user.email ?? null,
       profile: profile as Profile,
-      unreadNotifications: count ?? 0,
+      unreadNotifications,
     };
   }
 );
