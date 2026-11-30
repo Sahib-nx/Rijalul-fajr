@@ -120,8 +120,10 @@ function runOfflineUnitChecks() {
       m10.includes("interval '5 days'") &&
       m10.includes("rijal_cleanup_expired_notifications_daily") &&
       m10.includes("dispatch_due_event_reminders") &&
-      m10.includes("reminder_days_before"),
-    "Migration 0010 must define broadcast notifications, 5-day retention + pg_cron schedule, event reminders, staff guards, indexes, and scalar/aggregation/gallery/admin RPCs"
+      m10.includes("reminder_days_before") &&
+      m10.includes("app.internal_storage_sync") &&
+      m10.includes("pg_trigger_depth()"),
+    "Migration 0010 must define broadcast notifications, 5-day retention + pg_cron schedule, event reminders, storage sync trigger fix, staff guards, indexes, and scalar/aggregation/gallery/admin RPCs"
   );
 
   console.log("✓ Part A passed: All offline security, magic-byte, and safeguarding checks passed.\n");

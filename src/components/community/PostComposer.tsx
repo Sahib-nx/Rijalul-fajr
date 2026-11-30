@@ -416,7 +416,7 @@ export function PostComposer({
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <FieldLabel htmlFor="photo-upload">
-            Approved Photographs (optional, max 4)
+            Approved Photographs (optional, max 2)
           </FieldLabel>
           <span className="text-xs text-[#4D5E57]">
             {images.length} / 2 selected

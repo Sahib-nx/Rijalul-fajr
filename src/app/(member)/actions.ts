@@ -74,7 +74,10 @@ export async function rollbackFailedPostAction(postId: string): Promise<void> {
   }
 
   const images = (post.images ?? []) as PostImage[];
-  await supabase.from("posts").delete().eq("id", postId);
+  const dbWriter = hasSupabaseServiceRole()
+    ? createSupabaseAdminClient()
+    : supabase;
+  await dbWriter.from("posts").delete().eq("id", postId).eq("author_id", session.userId);
 
   for (const img of images) {
     await mediaService.safeDeletePairIfUnreferenced(
@@ -144,7 +147,10 @@ export async function deleteOwnPostAction(
   }
 
   const images = (post.images ?? []) as PostImage[];
-  const { error } = await supabase
+  const dbWriter = hasSupabaseServiceRole()
+    ? createSupabaseAdminClient()
+    : supabase;
+  const { error } = await dbWriter
     .from("posts")
     .delete()
     .eq("id", postId)

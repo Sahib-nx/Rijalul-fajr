@@ -612,6 +612,75 @@ $$;
 revoke all on function public.get_public_gallery_page(text, text, timestamptz, integer, integer) from public;
 grant execute on function public.get_public_gallery_page(text, text, timestamptz, integer, integer) to anon, authenticated, service_role;
 
+-- -----------------------------------------------------------------------------
+-- 8. Fix Trigger Conflict Between sync_profile_storage_bytes and Profile Guard
+-- Allows the internal post_images trigger to update profiles.storage_bytes_used
+-- when called under an authenticated user session while keeping direct user
+-- edits to storage_bytes_used, role, and status strictly blocked.
+-- -----------------------------------------------------------------------------
+create or replace function public.sync_profile_storage_bytes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform set_config('app.internal_storage_sync', 'on', true);
+
+  if tg_op = 'INSERT' then
+    update public.profiles
+    set storage_bytes_used = storage_bytes_used + new.file_size_bytes
+    where id = new.uploader_id;
+    perform set_config('app.internal_storage_sync', 'off', true);
+    return new;
+  elsif tg_op = 'DELETE' then
+    update public.profiles
+    set storage_bytes_used = greatest(0, storage_bytes_used - old.file_size_bytes)
+    where id = old.uploader_id;
+    perform set_config('app.internal_storage_sync', 'off', true);
+    return old;
+  end if;
+
+  perform set_config('app.internal_storage_sync', 'off', true);
+  return null;
+end;
+$$;
+
+create or replace function public.guard_profile_privileged_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_role public.user_role;
+  is_internal_storage_sync boolean :=
+    pg_trigger_depth() >= 2
+    and current_setting('app.internal_storage_sync', true) = 'on';
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+
+  select role into caller_role from public.profiles where id = auth.uid();
+
+  if caller_role is distinct from 'super_admin' then
+    if new.role is distinct from old.role then
+      raise exception 'Only a Super Admin may modify account roles.';
+    end if;
+    if new.status is distinct from old.status then
+      raise exception 'Only a Super Admin may modify account status.';
+    end if;
+    if new.storage_bytes_used is distinct from old.storage_bytes_used
+       and not is_internal_storage_sync then
+      raise exception 'Storage usage is managed by the system.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
 -- =============================================================================
 -- Safe Rollback Reference (Manual only — DO NOT execute automatically)
 -- =============================================================================

@@ -182,7 +182,11 @@ export async function POST(request: Request) {
       mimeType: detectedMainMime,
     });
 
-    const { error: insertErr } = await supabase.from("post_images").insert({
+    const dbWriter = hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : supabase;
+
+    const { error: insertErr } = await dbWriter.from("post_images").insert({
       post_id: postId,
       uploader_id: session.userId,
       storage_bucket: stored.storageBucket,
