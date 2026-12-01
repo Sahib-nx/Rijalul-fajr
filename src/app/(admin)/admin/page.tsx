@@ -8,6 +8,7 @@ import {
   Calendar,
   UserPlus,
   Flag,
+  Mail,
   HardDrive,
 } from "lucide-react";
 import { getAdminOverviewMetrics } from "@/lib/data/admin";
@@ -101,6 +102,12 @@ async function AdminOverviewContent() {
       value: metrics.openReports,
       href: "/admin/reports",
       icon: <Flag className="h-4.5 w-4.5" />,
+    },
+    {
+      label: "Unread Contact Messages",
+      value: metrics.unreadContactMessages,
+      href: "/admin/messages",
+      icon: <Mail className="h-4.5 w-4.5" />,
     },
   ];
 

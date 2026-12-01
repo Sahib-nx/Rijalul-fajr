@@ -43,6 +43,7 @@ export type NotificationType =
   | "new_comment"
   | "chapter_announcement"
   | "event_update"
+  | "contact_message"
   | "system";
 
 export interface Profile {
@@ -332,6 +333,7 @@ export interface NotificationItem {
   title: string;
   body: string;
   link_url: string | null;
+  reference_key?: string | null;
   is_read: boolean;
   created_at: string;
 }
@@ -384,4 +386,49 @@ export interface SalahEntry {
   status: SalahStatus;
   created_at: string;
   updated_at: string;
+}
+
+export type ContactReplyStatus = "pending" | "replied" | "reply_failed";
+export type ContactEmailDeliveryStatus = "pending" | "sent" | "failed";
+
+export interface ContactMessageReply {
+  id: string;
+  contact_message_id: string;
+  admin_id: string;
+  sender_email: string;
+  recipient_email: string;
+  subject: string;
+  body: string;
+  delivery_status: "sent" | "failed";
+  provider_message_id: string | null;
+  error_message: string | null;
+  sent_at: string | null;
+  created_at: string;
+  admin_name?: string;
+}
+
+export interface ContactMessage {
+  id: string;
+  sender_name: string;
+  email: string;
+  district: string | null;
+  subject: string;
+  message: string;
+  is_resolved: boolean;
+  is_read: boolean;
+  read_at: string | null;
+  read_by: string | null;
+  reply_status: ContactReplyStatus;
+  replied_at: string | null;
+  replied_by: string | null;
+  reply_count: number;
+  admin_email_status: ContactEmailDeliveryStatus;
+  admin_email_sent_at: string | null;
+  admin_email_error: string | null;
+  admin_email_provider_id: string | null;
+  created_at: string;
+  updated_at?: string;
+  replies?: ContactMessageReply[];
+  read_by_name?: string | null;
+  replied_by_name?: string | null;
 }

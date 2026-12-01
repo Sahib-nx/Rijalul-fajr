@@ -4,12 +4,48 @@ import { getSessionContext } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { detectImageMimeFromBytes } from "@/lib/media/media-service";
 
-const MAX_CURATED_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_CURATED_BYTES = 10 * 1024 * 1024; // 10 MB (matches curated-assets bucket)
+const PDF_PATH_PREFIX = "resource_document/";
 
-function isPdfBytes(buffer: Buffer): boolean {
+function isPdfBytes(buffer: Buffer | Uint8Array): boolean {
   return (
-    buffer.length >= 5 && buffer.subarray(0, 5).toString("ascii") === "%PDF-"
+    buffer.length >= 5 &&
+    Buffer.from(buffer.subarray(0, 5)).toString("ascii") === "%PDF-"
   );
+}
+
+async function readLeadingBytes(
+  response: Response,
+  limit = 5
+): Promise<Uint8Array> {
+  if (!response.body) {
+    const arr = new Uint8Array(await response.arrayBuffer());
+    return arr.subarray(0, limit);
+  }
+  const reader = response.body.getReader();
+  const collected = new Uint8Array(limit);
+  let offset = 0;
+  try {
+    while (offset < limit) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const take = Math.min(limit - offset, value.length);
+      collected.set(value.subarray(0, take), offset);
+      offset += take;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return collected.subarray(0, offset);
+}
+
+function isOwnedPdfObjectPath(objectPath: string, userId: string): boolean {
+  const expectedPrefix = `${PDF_PATH_PREFIX}${userId}/`;
+  if (!objectPath.startsWith(expectedPrefix)) return false;
+  if (!objectPath.endsWith(".pdf")) return false;
+  if (objectPath.includes("..") || objectPath.includes("//")) return false;
+  const remainder = objectPath.slice(expectedPrefix.length);
+  return /^[0-9a-f-]{36}\.pdf$/i.test(remainder);
 }
 
 export async function POST(request: Request) {
@@ -36,6 +72,142 @@ export async function POST(request: Request) {
       );
     }
 
+    const contentTypeHeader =
+      request.headers.get("content-type")?.toLowerCase() ?? "";
+
+    // JSON flow: signed direct-to-Supabase upload (bypasses Vercel 4.5 MB body limit)
+    if (contentTypeHeader.includes("application/json")) {
+      const body = (await request.json().catch(() => null)) as {
+        action?: unknown;
+        kind?: unknown;
+        fileSize?: unknown;
+        mimeType?: unknown;
+        objectPath?: unknown;
+      } | null;
+
+      if (!body || body.kind !== "resource_document") {
+        return NextResponse.json(
+          { error: "Invalid curated upload request." },
+          { status: 400 }
+        );
+      }
+
+      if (body.action === "sign") {
+        const size = Number(body.fileSize);
+        if (
+          !Number.isFinite(size) ||
+          size <= 0 ||
+          size > MAX_CURATED_BYTES
+        ) {
+          return NextResponse.json(
+            { error: "PDF document must be between 1 byte and 10 MB." },
+            { status: 400 }
+          );
+        }
+        if (body.mimeType !== "application/pdf") {
+          return NextResponse.json(
+            { error: "Only application/pdf documents are accepted." },
+            { status: 400 }
+          );
+        }
+
+        const objectPath = `${PDF_PATH_PREFIX}${session.userId}/${crypto.randomUUID()}.pdf`;
+        const { data: signedData, error: signErr } = await supabase.storage
+          .from("curated-assets")
+          .createSignedUploadUrl(objectPath);
+
+        if (signErr || !signedData?.signedUrl || !signedData?.token) {
+          return NextResponse.json(
+            {
+              error: signErr?.message
+                ? `Unable to prepare upload: ${signErr.message}`
+                : "Unable to prepare PDF upload.",
+            },
+            { status: 400 }
+          );
+        }
+
+        const { data: pubData } = supabase.storage
+          .from("curated-assets")
+          .getPublicUrl(objectPath);
+
+        return NextResponse.json({
+          signedUrl: signedData.signedUrl,
+          token: signedData.token,
+          objectPath,
+          publicUrl: pubData.publicUrl,
+        });
+      }
+
+      if (body.action === "confirm") {
+        const objectPath =
+          typeof body.objectPath === "string" ? body.objectPath.trim() : "";
+        if (!isOwnedPdfObjectPath(objectPath, session.userId)) {
+          return NextResponse.json(
+            { error: "Invalid PDF upload path." },
+            { status: 400 }
+          );
+        }
+
+        const { data: pubData } = supabase.storage
+          .from("curated-assets")
+          .getPublicUrl(objectPath);
+
+        // Verify uploaded object starts with %PDF- using a 5-byte range read
+        try {
+          const probeRes = await fetch(pubData.publicUrl, {
+            method: "GET",
+            headers: { Range: "bytes=0-4" },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!probeRes.ok) {
+            await supabase.storage.from("curated-assets").remove([objectPath]);
+            return NextResponse.json(
+              { error: "Uploaded PDF could not be verified in storage." },
+              { status: 400 }
+            );
+          }
+
+          const contentRange = probeRes.headers.get("content-range");
+          const totalMatch = contentRange?.match(/\/(\d+)$/);
+          if (totalMatch) {
+            const totalSize = Number(totalMatch[1]);
+            if (!Number.isFinite(totalSize) || totalSize > MAX_CURATED_BYTES) {
+              await supabase.storage
+                .from("curated-assets")
+                .remove([objectPath]);
+              return NextResponse.json(
+                { error: "PDF file exceeds the 10 MB limit." },
+                { status: 400 }
+              );
+            }
+          }
+
+          const head = await readLeadingBytes(probeRes, 5);
+          if (!isPdfBytes(head)) {
+            await supabase.storage.from("curated-assets").remove([objectPath]);
+            return NextResponse.json(
+              { error: "Resource documents must be valid PDF files." },
+              { status: 400 }
+            );
+          }
+        } catch {
+          return NextResponse.json(
+            { error: "Timed out verifying uploaded PDF document." },
+            { status: 502 }
+          );
+        }
+
+        return NextResponse.json({ publicUrl: pubData.publicUrl });
+      }
+
+      return NextResponse.json(
+        { error: "Unsupported upload action." },
+        { status: 400 }
+      );
+    }
+
+    // Legacy small multipart fallback (kept for files <= 4 MB / local callers)
     const fd = await request.formData();
     const kind = fd.get("kind")?.toString() ?? "";
     const file = fd.get("file") as File | null;

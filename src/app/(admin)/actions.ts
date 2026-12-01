@@ -16,8 +16,14 @@ import {
   deleteCuratedEvent,
   upsertCuratedEvent,
 } from "@/lib/media/curated-media-service";
+import {
+  retryContactAdminEmailService,
+  sendContactReplyService,
+  toggleContactMessageReadService,
+} from "@/lib/contact/contact-service";
 import type {
   AccountStatus,
+  ContactMessageReply,
   JoinRequestStatus,
   NotificationType,
   ReportStatus,
@@ -2258,4 +2264,96 @@ export async function resolveReportAction(params: {
   updateTag("gallery");
   updateTag("public-highlights");
   return {};
+}
+
+// -----------------------------------------------------------------------------
+// Contact Messages & Replies Management
+// -----------------------------------------------------------------------------
+export async function toggleContactMessageReadAction(input: {
+  messageId: string;
+  isRead: boolean;
+}): Promise<{ error?: string }> {
+  const session = await requireRole(
+    ["moderator", "super_admin"],
+    "/admin/messages"
+  );
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const res = await toggleContactMessageReadService(
+    input,
+    {
+      actorUserId: session.userId,
+      actorDisplayName: session.profile.display_name,
+      actorRole: session.profile.role,
+      actorStatus: session.profile.status,
+    },
+    { userSupabase: supabase }
+  );
+
+  if (res.error) return { error: res.error };
+
+  revalidatePath("/admin/messages");
+  revalidatePath("/admin");
+  revalidatePath("/notifications");
+  return {};
+}
+
+export async function replyToContactMessageAction(input: {
+  messageId: string;
+  subject: string;
+  body: string;
+}): Promise<{ error?: string; reply?: ContactMessageReply }> {
+  const session = await requireRole(
+    ["moderator", "super_admin"],
+    "/admin/messages"
+  );
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const res = await sendContactReplyService(
+    input,
+    {
+      actorUserId: session.userId,
+      actorDisplayName: session.profile.display_name,
+      actorRole: session.profile.role,
+      actorStatus: session.profile.status,
+    },
+    { userSupabase: supabase }
+  );
+
+  revalidatePath("/admin/messages");
+  revalidatePath("/admin");
+  revalidatePath("/notifications");
+
+  if (res.error) {
+    return { error: res.error, reply: res.reply };
+  }
+  return { reply: res.reply };
+}
+
+export async function retryContactAdminNotificationAction(
+  messageId: string
+): Promise<{ error?: string; status?: "sent" | "failed" }> {
+  const session = await requireRole(
+    ["moderator", "super_admin"],
+    "/admin/messages"
+  );
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const res = await retryContactAdminEmailService(
+    messageId,
+    {
+      actorUserId: session.userId,
+      actorDisplayName: session.profile.display_name,
+      actorRole: session.profile.role,
+      actorStatus: session.profile.status,
+    },
+    { userSupabase: supabase }
+  );
+
+  revalidatePath("/admin/messages");
+  revalidatePath("/admin");
+  return res;
 }

@@ -65,6 +65,10 @@ function getNotificationMeta(n: NotificationItem): {
     return { label: "Comment", tone: "sage", outcome: "default" };
   }
 
+  if (n.type === "contact_message") {
+    return { label: "Contact Message", tone: "gold", outcome: "default" };
+  }
+
   return { label: "Update", tone: "neutral", outcome: "default" };
 }
 

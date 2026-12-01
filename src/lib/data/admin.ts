@@ -5,8 +5,11 @@ import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { mediaService, MEDIA_QUOTAS } from "@/lib/media/media-service";
 import { isCloudinaryConfigured } from "@/lib/media/cloudinary-client";
 import { buildAuthenticatedGalleryUrls } from "@/lib/media/cloudinary-url";
+import { getContactEmailConfigStatus } from "@/lib/email/mailer";
 import type {
   Chapter,
+  ContactMessage,
+  ContactMessageReply,
   EventItem,
   JoinRequestItem,
   MasjidRegistrationDetails,
@@ -30,6 +33,7 @@ export interface AdminOverviewMetrics {
   upcomingEvents: number;
   pendingJoinRequests: number;
   openReports: number;
+  unreadContactMessages: number;
   storageBytesUsed: number;
   storageCapBytes: number;
 }
@@ -60,6 +64,7 @@ export async function getAdminOverviewMetrics(): Promise<{
         upcomingEvents: 0,
         pendingJoinRequests: 0,
         openReports: 0,
+        unreadContactMessages: 0,
         storageBytesUsed: 0,
         storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
       },
@@ -67,13 +72,14 @@ export async function getAdminOverviewMetrics(): Promise<{
     };
   }
 
-  const [statsRpc, logsRows] = await Promise.all([
+  const [statsRpc, logsRows, unreadContactMessages] = await Promise.all([
     supabase.rpc("get_admin_overview_stats").maybeSingle(),
     supabase
       .from("moderation_logs")
       .select("id, actor_id, action, target_table, reason, created_at")
       .order("created_at", { ascending: false })
       .limit(10),
+    getAdminUnreadContactCount(),
   ]);
 
   if (logsRows.error) {
@@ -113,6 +119,7 @@ export async function getAdminOverviewMetrics(): Promise<{
       upcomingEvents: Number(rpcRow.upcoming_events) || 0,
       pendingJoinRequests: Number(rpcRow.pending_join_requests) || 0,
       openReports: Number(rpcRow.open_reports) || 0,
+      unreadContactMessages,
       storageBytesUsed: Number(rpcRow.storage_bytes_used) || 0,
       storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
     };
@@ -207,6 +214,7 @@ export async function getAdminOverviewMetrics(): Promise<{
       upcomingEvents: upcomingEventsCount.count ?? 0,
       pendingJoinRequests: pendingJoinCount.count ?? 0,
       openReports: openReportsCount.count ?? 0,
+      unreadContactMessages,
       storageBytesUsed,
       storageCapBytes: MEDIA_QUOTAS.GLOBAL_FREE_TIER_CAP_BYTES,
     };
@@ -921,4 +929,171 @@ export async function getAdminReports(): Promise<
     comment_excerpt: r.comment_id ? commentMap.get(r.comment_id) ?? null : null,
     reporter_name: reporterMap.get(r.reporter_id) ?? "Member",
   }));
+}
+
+export async function getAdminUnreadContactCount(): Promise<number> {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return 0;
+
+  const { count, error } = await supabase
+    .from("contact_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("is_read", false);
+
+  if (error) {
+    // Graceful fallback if migration 0019 is not yet applied
+    if (/column .* does not exist|could not find/i.test(error.message)) {
+      const fallback = await supabase
+        .from("contact_messages")
+        .select("id", { count: "exact", head: true })
+        .eq("is_resolved", false);
+      return fallback.count ?? 0;
+    }
+    return 0;
+  }
+
+  return count ?? 0;
+}
+
+export async function getAdminContactMessages(): Promise<{
+  messages: ContactMessage[];
+  unreadCount: number;
+  totalCount: number;
+  schemaReady: boolean;
+  emailConfigured: boolean;
+  missingEmailVars: string[];
+}> {
+  const emailStatus = getContactEmailConfigStatus();
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return {
+      messages: [],
+      unreadCount: 0,
+      totalCount: 0,
+      schemaReady: true,
+      emailConfigured: emailStatus.configured,
+      missingEmailVars: emailStatus.missingVars,
+    };
+  }
+
+  const [{ data: rawMessages, count, error: msgErr }, { data: rawReplies, error: repliesErr }] =
+    await Promise.all([
+      supabase
+        .from("contact_messages")
+        .select("*", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .limit(200),
+      supabase
+        .from("contact_message_replies")
+        .select("*")
+        .order("created_at", { ascending: true })
+        .limit(1000),
+    ]);
+
+  if (msgErr) {
+    throw new Error(`Unable to load contact messages: ${msgErr.message}`);
+  }
+
+  const repliesSchemaMissing = Boolean(
+    repliesErr &&
+      /relation .* does not exist|could not find the table/i.test(
+        repliesErr.message
+      )
+  );
+  if (repliesErr && !repliesSchemaMissing) {
+    throw new Error(`Unable to load message replies: ${repliesErr.message}`);
+  }
+
+  const rows = (rawMessages ?? []) as Array<
+    Partial<ContactMessage> & {
+      id: string;
+      sender_name: string;
+      email: string;
+      district: string | null;
+      subject: string;
+      message: string;
+      is_resolved: boolean;
+      created_at: string;
+    }
+  >;
+
+  const hasExtendedCols =
+    rows.length === 0 ? !repliesSchemaMissing : rows[0].is_read !== undefined;
+  const schemaReady = !repliesSchemaMissing && hasExtendedCols;
+
+  const replies = repliesSchemaMissing
+    ? []
+    : ((rawReplies ?? []) as ContactMessageReply[]);
+
+  const adminIds = [
+    ...new Set(
+      [
+        ...rows.map((r) => r.read_by),
+        ...rows.map((r) => r.replied_by),
+        ...replies.map((rp) => rp.admin_id),
+      ].filter((id): id is string => Boolean(id))
+    ),
+  ];
+
+  const adminMap = new Map<string, string>();
+  if (adminIds.length > 0) {
+    const db = hasSupabaseServiceRole() ? createSupabaseAdminClient() : supabase;
+    const { data: profiles } = await db
+      .from("profiles")
+      .select("id, display_name")
+      .in("id", adminIds);
+    for (const p of profiles ?? []) {
+      adminMap.set(p.id as string, p.display_name as string);
+    }
+  }
+
+  const repliesByMessageId = new Map<string, ContactMessageReply[]>();
+  for (const rp of replies) {
+    const list = repliesByMessageId.get(rp.contact_message_id) ?? [];
+    list.push({
+      ...rp,
+      admin_name: adminMap.get(rp.admin_id) ?? "Administrator",
+    });
+    repliesByMessageId.set(rp.contact_message_id, list);
+  }
+
+  const normalizedMessages: ContactMessage[] = rows.map((row) => ({
+    id: row.id,
+    sender_name: row.sender_name,
+    email: row.email,
+    district: row.district,
+    subject: row.subject,
+    message: row.message,
+    is_resolved: Boolean(row.is_resolved),
+    is_read: row.is_read ?? Boolean(row.is_resolved),
+    read_at: row.read_at ?? null,
+    read_by: row.read_by ?? null,
+    read_by_name: row.read_by ? adminMap.get(row.read_by) ?? "Administrator" : null,
+    reply_status:
+      row.reply_status ?? (row.is_resolved ? "replied" : "pending"),
+    replied_at: row.replied_at ?? null,
+    replied_by: row.replied_by ?? null,
+    replied_by_name: row.replied_by
+      ? adminMap.get(row.replied_by) ?? "Administrator"
+      : null,
+    reply_count: Number(row.reply_count ?? 0),
+    admin_email_status: row.admin_email_status ?? "pending",
+    admin_email_sent_at: row.admin_email_sent_at ?? null,
+    admin_email_error: row.admin_email_error ?? null,
+    admin_email_provider_id: row.admin_email_provider_id ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    replies: repliesByMessageId.get(row.id) ?? [],
+  }));
+
+  const unreadCount = normalizedMessages.filter((m) => !m.is_read).length;
+
+  return {
+    messages: normalizedMessages,
+    unreadCount,
+    totalCount: count ?? normalizedMessages.length,
+    schemaReady,
+    emailConfigured: emailStatus.configured,
+    missingEmailVars: emailStatus.missingVars,
+  };
 }

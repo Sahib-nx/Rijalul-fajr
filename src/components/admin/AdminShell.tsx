@@ -11,6 +11,7 @@ import {
   Calendar,
   BookOpen,
   Flag,
+  Mail,
   ArrowLeft,
 } from "lucide-react";
 import { BrandLogo } from "@/components/ui/BrandLogo";
@@ -38,6 +39,12 @@ const NAV_ITEMS: Array<{
     href: "/admin/reports",
     label: "Reports",
     icon: <Flag className="h-4 w-4" />,
+    roles: ["moderator", "super_admin"],
+  },
+  {
+    href: "/admin/messages",
+    label: "Contact Messages",
+    icon: <Mail className="h-4 w-4" />,
     roles: ["moderator", "super_admin"],
   },
   {
@@ -69,10 +76,12 @@ const NAV_ITEMS: Array<{
 export function AdminShell({
   role,
   displayName,
+  unreadContactMessages = 0,
   children,
 }: {
   role: UserRole;
   displayName: string;
+  unreadContactMessages?: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -125,14 +134,28 @@ export function AdminShell({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-2.5 whitespace-nowrap rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
+                className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-xl px-3.5 py-2.5 text-xs font-medium transition ${
                   active
                     ? "bg-[#C6A66A] text-[#17221E] font-semibold"
                     : "text-[#DCE6DE] hover:bg-[#263B35] hover:text-white"
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <span className="flex items-center gap-2.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {item.href === "/admin/messages" && unreadContactMessages > 0 && (
+                  <span
+                    aria-label={`${unreadContactMessages} unread contact messages`}
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                      active
+                        ? "bg-[#183D32] text-white"
+                        : "bg-[#C6A66A] text-[#17221E]"
+                    }`}
+                  >
+                    {unreadContactMessages}
+                  </span>
+                )}
               </Link>
             );
           })}

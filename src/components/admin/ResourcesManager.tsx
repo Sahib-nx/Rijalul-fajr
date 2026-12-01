@@ -7,17 +7,21 @@ import {
   toggleResourcePublishAction,
   upsertResourceAction,
 } from "@/app/(admin)/actions";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/providers/ToastProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable } from "@/components/ui/DataTable";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
+  FieldHint,
   FieldLabel,
   SelectInput,
   TextareaInput,
   TextInput,
 } from "@/components/ui/FormFields";
+
+const MAX_RESOURCE_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 
 function slugify(value: string) {
   return value
@@ -109,23 +113,90 @@ export function ResourcesManager({ resources }: { resources: ResourceItem[] }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+
+    if (file.size <= 0 || file.size > MAX_RESOURCE_PDF_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      toast({
+        title: "Document upload failed",
+        description: `PDF document must be between 1 byte and 10 MB (selected file is ${sizeMb} MB).`,
+        type: "error",
+      });
+      return;
+    }
+
+    const headerBytes = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    const headerAscii = String.fromCharCode(...headerBytes);
+    if (headerAscii !== "%PDF-") {
+      toast({
+        title: "Document upload failed",
+        description: "Please select a valid PDF document.",
+        type: "error",
+      });
+      return;
+    }
+
     setUploadingDoc(true);
     try {
-      const fd = new FormData();
-      fd.append("kind", "resource_document");
-      fd.append("file", file);
-      const res = await fetch("/api/admin/curated-upload", {
+      // 1. Obtain a signed Supabase Storage upload token (tiny JSON call avoids Vercel 4.5 MB limit)
+      const signRes = await fetch("/api/admin/curated-upload", {
         method: "POST",
-        body: fd,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sign",
+          kind: "resource_document",
+          fileSize: file.size,
+          mimeType: "application/pdf",
+        }),
       });
-      const json = (await res.json().catch(() => ({}))) as {
+      const signJson = (await signRes.json().catch(() => ({}))) as {
+        token?: string;
+        objectPath?: string;
         publicUrl?: string;
         error?: string;
       };
-      if (!res.ok || !json.publicUrl) {
-        throw new Error(json.error ?? "Document upload failed.");
+      if (
+        !signRes.ok ||
+        !signJson.token ||
+        !signJson.objectPath ||
+        !signJson.publicUrl
+      ) {
+        throw new Error(signJson.error ?? "Unable to prepare PDF upload.");
       }
-      setDocumentUrl(json.publicUrl);
+
+      // 2. Upload PDF directly from browser to Supabase Storage `curated-assets` (supports up to 10 MB)
+      const supabase = createSupabaseBrowserClient(120_000);
+      const { error: directErr } = await supabase.storage
+        .from("curated-assets")
+        .uploadToSignedUrl(signJson.objectPath, signJson.token, file, {
+          contentType: "application/pdf",
+          cacheControl: "31536000",
+        });
+
+      if (directErr) {
+        throw new Error(directErr.message || "Direct PDF upload failed.");
+      }
+
+      // 3. Server-side 5-byte magic header confirmation
+      const confirmRes = await fetch("/api/admin/curated-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "confirm",
+          kind: "resource_document",
+          objectPath: signJson.objectPath,
+        }),
+      });
+      const confirmJson = (await confirmRes.json().catch(() => ({}))) as {
+        publicUrl?: string;
+        error?: string;
+      };
+      if (!confirmRes.ok || !confirmJson.publicUrl) {
+        throw new Error(
+          confirmJson.error ?? "PDF upload verification failed."
+        );
+      }
+
+      setDocumentUrl(confirmJson.publicUrl);
       toast({ title: "PDF document uploaded", type: "success" });
     } catch (err) {
       toast({
@@ -301,6 +372,9 @@ export function ResourcesManager({ resources }: { resources: ResourceItem[] }) {
               />
             </label>
           </div>
+          <FieldHint>
+            PDF documents up to 10 MB upload directly to storage.
+          </FieldHint>
         </div>
 
         <div>

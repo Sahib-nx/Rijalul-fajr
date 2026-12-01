@@ -1,10 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { getSessionContext } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { submitContactMessageService } from "@/lib/contact/contact-service";
 import {
-  contactMessageSchema,
   eventRegistrationSchema,
   joinRequestSchema,
 } from "@/lib/validations/schemas";
@@ -12,6 +13,12 @@ import {
 export interface PublicFormState {
   error?: string;
   success?: string;
+  fieldErrors?: Partial<
+    Record<"senderName" | "email" | "district" | "subject" | "message", string>
+  >;
+  referenceId?: string;
+  submittedAt?: string;
+  duplicate?: boolean;
 }
 
 export async function submitJoinRequestAction(
@@ -163,44 +170,49 @@ export async function submitContactMessageAction(
   _prev: PublicFormState,
   formData: FormData
 ): Promise<PublicFormState> {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
+  const [supabase, reqHeaders] = await Promise.all([
+    createSupabaseServerClient(),
+    headers(),
+  ]);
+
+  const forwardedFor = reqHeaders.get("x-forwarded-for");
+  const realIp = reqHeaders.get("x-real-ip");
+  const clientIp =
+    forwardedFor?.split(",")[0]?.trim() || realIp?.trim() || null;
+
+  const result = await submitContactMessageService(
+    {
+      senderName: formData.get("senderName")?.toString() ?? "",
+      email: formData.get("email")?.toString() ?? "",
+      district: formData.get("district")?.toString() ?? "",
+      subject: formData.get("subject")?.toString() ?? "",
+      message: formData.get("message")?.toString() ?? "",
+      website: formData.get("website")?.toString() ?? "",
+      idempotencyKey: formData.get("idempotencyKey")?.toString() ?? "",
+      formStartedAt: formData.get("formStartedAt")?.toString() ?? "",
+      clientIp,
+    },
+    { userSupabase: supabase }
+  );
+
+  if (result.error) {
     return {
-      error:
-        "Backend connection is not configured yet. Please configure Supabase environment variables.",
+      error: result.error,
+      fieldErrors: result.fieldErrors,
     };
   }
 
-  const parsed = contactMessageSchema.safeParse({
-    senderName: formData.get("senderName"),
-    email: formData.get("email"),
-    district: formData.get("district")?.toString() ?? "",
-    subject: formData.get("subject"),
-    message: formData.get("message"),
-  });
-
-  if (!parsed.success) {
-    return {
-      error:
-        parsed.error.issues[0]?.message ?? "Please complete all required fields.",
-    };
-  }
-
-  const { error } = await supabase.from("contact_messages").insert({
-    sender_name: parsed.data.senderName,
-    email: parsed.data.email,
-    district: parsed.data.district || null,
-    subject: parsed.data.subject,
-    message: parsed.data.message,
-  });
-
-  if (error) {
-    return { error: "Could not send message right now. Please try again." };
-  }
+  revalidatePath("/admin/messages");
+  revalidatePath("/admin");
+  revalidatePath("/notifications");
 
   return {
     success:
+      result.success ??
       "Thank you for reaching out. A coordinator will respond to your email.",
+    referenceId: result.referenceId,
+    submittedAt: result.submittedAt,
+    duplicate: result.duplicate,
   };
 }
 

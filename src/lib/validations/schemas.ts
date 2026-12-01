@@ -103,16 +103,82 @@ export const joinRequestSchema = z
     }
   });
 
+function hasHeaderControlChars(value: string): boolean {
+  return /[\r\n\0]/.test(value);
+}
+
 export const contactMessageSchema = z.object({
-  senderName: z.string().trim().min(2, "Name is required.").max(100),
-  email: z.string().trim().email("Valid email is required."),
-  district: z.string().trim().max(60).optional(),
-  subject: z.string().trim().min(3, "Subject is required.").max(140),
+  senderName: z
+    .string()
+    .trim()
+    .min(2, "Please enter your full name (at least 2 characters).")
+    .max(100, "Name must be 100 characters or fewer.")
+    .refine(
+      (v) => !hasHeaderControlChars(v),
+      "Name contains invalid line-break or control characters."
+    ),
+  email: z
+    .string()
+    .trim()
+    .max(254, "Email address must be 254 characters or fewer.")
+    .email("Please enter a valid email address.")
+    .refine(
+      (v) => !hasHeaderControlChars(v),
+      "Email address contains invalid characters."
+    )
+    .transform((v) => v.toLowerCase()),
+  district: z
+    .string()
+    .trim()
+    .max(60, "District name is too long.")
+    .refine(
+      (v) => !hasHeaderControlChars(v),
+      "District contains invalid characters."
+    )
+    .optional(),
+  subject: z
+    .string()
+    .trim()
+    .min(3, "Please enter a brief subject (at least 3 characters).")
+    .max(140, "Subject must be 140 characters or fewer.")
+    .refine(
+      (v) => !hasHeaderControlChars(v),
+      "Subject cannot contain line breaks."
+    ),
   message: z
     .string()
     .trim()
-    .min(10, "Please share at least a brief message.")
-    .max(3000),
+    .min(10, "Please share at least a brief message (minimum 10 characters).")
+    .max(3000, "Message must be 3000 characters or fewer."),
+  idempotencyKey: z
+    .string()
+    .trim()
+    .uuid()
+    .optional()
+    .or(z.literal("")),
+});
+
+export const contactReplySchema = z.object({
+  messageId: z.string().uuid("Invalid contact message identifier."),
+  subject: z
+    .string()
+    .trim()
+    .min(2, "Reply subject must be at least 2 characters.")
+    .max(200, "Reply subject must be 200 characters or fewer.")
+    .refine(
+      (v) => !hasHeaderControlChars(v),
+      "Reply subject cannot contain line breaks."
+    ),
+  body: z
+    .string()
+    .trim()
+    .min(2, "Please write a reply before sending.")
+    .max(5000, "Reply must be 5000 characters or fewer."),
+});
+
+export const contactToggleReadSchema = z.object({
+  messageId: z.string().uuid("Invalid contact message identifier."),
+  isRead: z.boolean(),
 });
 
 export const POST_CATEGORIES = [
