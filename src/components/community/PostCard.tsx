@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import { SafeCommunityImage } from "./SafeCommunityImage";
 import {
   HeartHandshake,
   MessageCircle,
@@ -347,13 +347,11 @@ export function PostCard({
                     className="group relative h-full w-full shrink-0 cursor-pointer focus:outline-none"
                     aria-label={`View community activity photograph ${index + 1}`}
                   >
-                    <Image
+                    <SafeCommunityImage
                       src={thumbSrc}
                       alt={`Community activity photograph ${index + 1}`}
-                      fill
                       sizes="(max-width: 640px) 100vw, 512px"
                       loading="lazy"
-                      unoptimized={thumbSrc.startsWith("http")}
                       className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                     />
                   </button>
@@ -665,12 +663,11 @@ export function PostCard({
             className="relative max-h-[85vh] max-w-4xl w-full h-[75vh]"
             onClick={(e) => e.stopPropagation()}
           >
-            <Image
+            <SafeCommunityImage
               src={activeLightboxUrl}
               alt="Full-size community photograph"
-              fill
               sizes="(max-width: 1024px) 100vw, 896px"
-              unoptimized={activeLightboxUrl.startsWith("http")}
+              variant="dark"
               className="object-contain"
             />
           </div>

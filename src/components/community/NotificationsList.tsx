@@ -58,7 +58,7 @@ function getNotificationMeta(n: NotificationItem): {
   }
 
   if (n.type === "chapter_announcement") {
-    return { label: "Chapter Announcement", tone: "forest", outcome: "default" };
+    return { label: "Masjid Announcement", tone: "forest", outcome: "default" };
   }
 
   if (n.type === "new_comment") {
@@ -175,7 +175,7 @@ export function NotificationsList({
       <EmptyState
         icon={<Bell className="h-5 w-5" />}
         title="You are all caught up"
-        description="Moderation decisions, comment alerts, chapter announcements, and event updates appear here."
+        description="Moderation decisions, comment alerts, Masjid announcements, and event updates appear here."
       />
     );
   }

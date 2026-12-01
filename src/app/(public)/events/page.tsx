@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Events",
   description:
-    "Discover upcoming and past Rijāl al-Fajr Kashmir gatherings across local Masjid chapters.",
+    "Discover upcoming and past Rijāl al-Fajr Kashmir gatherings across local Masjids.",
 };
 
 export default async function EventsPage({
@@ -54,7 +54,7 @@ export default async function EventsPage({
             Community Events
           </h1>
           <p className="mt-3 text-sm sm:text-base text-[#4D5E57] leading-relaxed">
-            Scheduled Fajr gatherings, family circles, and local chapter
+            Scheduled Fajr gatherings, family circles, and local Masjid
             activities across Kashmir.
           </p>
         </div>
@@ -78,10 +78,10 @@ export default async function EventsPage({
             <select
               name="chapter"
               defaultValue={chapterSlug}
-              aria-label="Filter by chapter"
+              aria-label="Filter by Masjid"
               className="w-full rounded-xl border border-[#183D32]/15 bg-[#F3F1E8]/50 px-3.5 py-2.5 text-sm text-[#17221E]"
             >
-              <option value="">All Chapters</option>
+              <option value="">All Masjids</option>
               {chapters.map((c) => (
                 <option key={c.id} value={c.slug}>
                   {c.name} ({c.district})
@@ -122,9 +122,9 @@ export default async function EventsPage({
             <EmptyState
               icon={<Calendar className="h-5 w-5" />}
               title="No upcoming events published yet"
-              description="When chapter coordinators publish upcoming gatherings, their dates, locations, and registration details will appear here."
-              actionLabel="Explore Chapters"
-              actionHref="/chapters"
+              description="When Masjid representatives or administrators publish upcoming gatherings, their dates, locations, and registration details will appear here."
+              actionLabel="Explore Masjids"
+              actionHref="/masjids"
             />
           ) : (
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">

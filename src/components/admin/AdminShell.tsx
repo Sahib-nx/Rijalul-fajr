@@ -12,8 +12,8 @@ import {
   BookOpen,
   Flag,
   ArrowLeft,
-  Sunrise,
 } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import type { UserRole } from "@/lib/types/database";
 
 const NAV_ITEMS: Array<{
@@ -41,8 +41,8 @@ const NAV_ITEMS: Array<{
     roles: ["moderator", "super_admin"],
   },
   {
-    href: "/admin/chapters",
-    label: "Chapters & Requests",
+    href: "/admin/masjids",
+    label: "Masjids & Requests",
     icon: <MapPin className="h-4 w-4" />,
     roles: ["chapter_coordinator", "moderator", "super_admin"],
   },
@@ -88,13 +88,14 @@ export function AdminShell({
       </a>
       {/* Sidebar */}
       <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-[#183D32]/12 bg-[#183D32] text-white">
-        <div className="p-5 flex items-center justify-between lg:block border-b border-white/10">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#263B35] text-[#C6A66A]">
-              <Sunrise className="h-4 w-4" />
-            </span>
-            <div>
-              <p className="font-serif text-base font-semibold leading-tight">
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-3 lg:block border-b border-white/10">
+          <Link href="/" className="flex items-center gap-2.5 group min-w-0">
+            <BrandLogo
+              size="admin"
+              className="transition-transform duration-200 group-hover:scale-105"
+            />
+            <div className="min-w-0">
+              <p className="font-serif text-base font-semibold leading-tight truncate">
                 Rijāl al-Fajr
               </p>
               <p className="text-[10px] uppercase tracking-[0.16em] text-[#C6A66A]">
@@ -102,10 +103,12 @@ export function AdminShell({
               </p>
             </div>
           </Link>
-          <p className="lg:mt-3 text-xs text-[#DCE6DE]">
+          <p className="lg:mt-3 text-right lg:text-left text-xs text-[#DCE6DE] shrink-0">
             {displayName} ·{" "}
             <span className="capitalize text-[#C6A66A]">
-              {role.replace("_", " ")}
+              {role === "chapter_coordinator"
+                ? "Masjid coordinator"
+                : role.replace("_", " ")}
             </span>
           </p>
         </div>

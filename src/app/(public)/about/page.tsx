@@ -69,7 +69,7 @@ export default function AboutPage() {
             <p className="text-sm leading-relaxed text-[#4D5E57]">
               <strong className="text-[#183D32]">Mission:</strong> Nurture
               consistent congregational Fajr attendance across Kashmir through
-              trusted local Masjid chapters, uplifting mentorship, and safe
+              trusted local Masjid communities, uplifting mentorship, and safe
               family participation.
             </p>
             <p className="text-sm leading-relaxed text-[#4D5E57]">
@@ -86,7 +86,7 @@ export default function AboutPage() {
           <SectionHeading
             align="center"
             eyebrow="Core Principles"
-            title="Values that guide every chapter"
+            title="Values that guide every Masjid community"
           />
           <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {[
@@ -108,7 +108,7 @@ export default function AboutPage() {
               {
                 icon: <HeartHandshake className="h-5 w-5" />,
                 title: "Local Stewardship",
-                desc: "Each chapter serves its own local Masjid peacefully under accountable coordinators.",
+                desc: "Each local community serves its own neighbourhood Masjid peacefully under accountable representatives.",
               },
             ].map((val) => (
               <div
@@ -135,8 +135,8 @@ export default function AboutPage() {
               How your community can participate
             </h2>
             <p className="mt-2 text-sm text-[#DCE6DE] max-w-xl leading-relaxed">
-              Join an existing chapter in your district, enquire as a parent or
-              guardian, or propose a new local Masjid chapter.
+              Join an existing Masjid in your district, enquire as a parent or
+              guardian, or register a local Masjid community.
             </p>
           </div>
           <ButtonLink

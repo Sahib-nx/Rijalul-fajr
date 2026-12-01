@@ -23,6 +23,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { DevPreviewBanner } from "@/components/ui/DevPreviewBanner";
 import { ChapterCard } from "@/components/public/ChapterCard";
 import { EventCard } from "@/components/public/EventCard";
+import { SafeCommunityImage } from "@/components/community/SafeCommunityImage";
 import { ResourceCard } from "@/components/public/ResourceCard";
 import { FadeIn } from "@/components/providers/MotionProvider";
 import { Badge } from "@/components/ui/Badge";
@@ -100,10 +101,10 @@ export default async function HomePage() {
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
-                href="/chapters"
+                href="/masjids"
                 className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-6 py-3.5 text-sm font-medium text-white backdrop-blur-xs transition hover:bg-white/20"
               >
-                Explore Local Chapters
+                Explore Masjids
               </Link>
             </div>
           </div>
@@ -117,8 +118,8 @@ export default async function HomePage() {
             {[
               {
                 icon: <MapPin className="h-4 w-4 text-[#C6A66A]" />,
-                title: "Neighbourhood Chapters",
-                sub: "Rooted in local Kashmiri Masājid",
+                title: "Local Masjids",
+                sub: "Rooted in real Kashmiri Masājid",
               },
               {
                 icon: <ShieldCheck className="h-4 w-4 text-[#C6A66A]" />,
@@ -215,8 +216,9 @@ export default async function HomePage() {
               </h3>
               <p className="mt-4 text-sm sm:text-base leading-relaxed text-[#4D5E57]">
                 To help children, teenagers, and adults build a steady, loving
-                attachment to the Masjid at dawn through supportive local
-                chapters, wholesome gatherings, and parent-guided participation.
+                attachment to the Masjid at dawn through supportive local Masjid
+                communities, wholesome gatherings, and parent-guided
+                participation.
               </p>
             </FadeIn>
 
@@ -250,15 +252,15 @@ export default async function HomePage() {
             align="center"
             eyebrow="How It Works"
             title="Simple, sincere, and grounded locally"
-            description="Every chapter operates around a real neighbourhood Masjid with clear adult coordination and safeguarding."
+            description="Every community unit grows around a neighbourhood Masjid with clear adult stewardship and safeguarding."
           />
 
           <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {[
               {
                 icon: <MapPin className="h-5 w-5" />,
-                title: "1. Local Masjid Chapter",
-                body: "Communities establish an approved chapter led by a trusted local coordinator in their district.",
+                title: "1. Local Masjid Community",
+                body: "Communities register an approved Masjid led by a trusted local representative in their district.",
               },
               {
                 icon: <Sunrise className="h-5 w-5" />,
@@ -273,7 +275,7 @@ export default async function HomePage() {
               {
                 icon: <HeartHandshake className="h-5 w-5" />,
                 title: "4. Shared Encouragement",
-                body: "Moderated reflections and chapter activities inspire neighbouring districts across Kashmir.",
+                body: "Moderated reflections and Masjid activities inspire neighbouring districts across Kashmir.",
               },
             ].map((step, idx) => (
               <FadeIn
@@ -303,7 +305,7 @@ export default async function HomePage() {
             <SectionHeading
               eyebrow="Community Reflections"
               title="Recent moderated activities"
-              description="Approved glimpses shared by members across local chapters."
+              description="Approved glimpses shared by members across local Masjids."
             />
             <ButtonLink href="/community" variant="outline" size="sm">
               Open Community Feed
@@ -315,13 +317,17 @@ export default async function HomePage() {
               <EmptyState
                 icon={<Users className="h-5 w-5" />}
                 title="Community reflections will appear here"
-                description="Approved chapter posts and photographs appear once members submit reflections and moderators approve them."
+                description="Approved Masjid posts and photographs appear once members submit reflections and moderators approve them."
                 actionLabel="Visit Community"
                 actionHref="/community"
               />
             ) : (
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {posts.map((post) => (
+                {posts.map((post) => {
+                  const previewThumbUrl = post.images?.find((img) =>
+                    Boolean(img.resolved_thumbnail_url)
+                  )?.resolved_thumbnail_url;
+                  return (
                   <Link
                     key={post.id}
                     href={
@@ -343,22 +349,17 @@ export default async function HomePage() {
                       <p className="mt-3 line-clamp-4 text-sm text-[#263B35] leading-relaxed">
                         {post.content}
                       </p>
-                      {post.images &&
-                        post.images[0]?.resolved_thumbnail_url && (
-                          <div className="relative mt-4 aspect-[16/10] overflow-hidden rounded-xl border border-[#183D32]/10">
-                            <Image
-                              src={post.images[0].resolved_thumbnail_url}
-                              alt="Approved community gathering"
-                              fill
-                              sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                              loading="lazy"
-                              unoptimized={post.images[0].resolved_thumbnail_url.startsWith(
-                                "http"
-                              )}
-                              className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                            />
-                          </div>
-                        )}
+                      {previewThumbUrl && (
+                        <div className="relative mt-4 aspect-[16/10] overflow-hidden rounded-xl border border-[#183D32]/10">
+                          <SafeCommunityImage
+                            src={previewThumbUrl}
+                            alt="Approved community gathering"
+                            sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                            loading="lazy"
+                            className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        </div>
+                      )}
                     </div>
                     <div className="mt-4 pt-3 border-t border-[#183D32]/8 flex items-center justify-between text-xs text-[#4D5E57]">
                       <span>
@@ -373,24 +374,25 @@ export default async function HomePage() {
                       </span>
                     </div>
                   </Link>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
       </section>
 
-      {/* 8. Explore Kashmir Chapters */}
+      {/* 8. Explore Masjids */}
       <section className="py-16 sm:py-24 bg-white border-y border-[#183D32]/10">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <SectionHeading
               eyebrow="Valley Directory"
-              title="Explore Kashmir chapters"
-              description="Find an active local Masjid chapter in your district or apply to initiate one."
+              title="Explore Masjids"
+              description="Discover an approved local Masjid in your district or register a Masjid in your area."
             />
-            <ButtonLink href="/chapters" variant="outline" size="sm">
-              All Chapters
+            <ButtonLink href="/masjids" variant="outline" size="sm">
+              All Masjids
             </ButtonLink>
           </div>
 
@@ -398,10 +400,10 @@ export default async function HomePage() {
             {chapters.length === 0 ? (
               <EmptyState
                 icon={<MapPin className="h-5 w-5" />}
-                title="No active chapters published yet"
-                description="Verified local chapters across Srinagar, Baramulla, Anantnag, Budgam, and other districts will be listed here once approved by administrators."
-                actionLabel="Propose a Local Chapter"
-                actionHref="/join?type=new_chapter"
+                title="No approved Masjids listed yet"
+                description="Approved Masjids across Srinagar, Baramulla, Anantnag, Budgam, and other districts will appear here once reviewed by administrators."
+                actionLabel="Register a Masjid"
+                actionHref="/masjids/register"
               />
             ) : (
               <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -421,7 +423,7 @@ export default async function HomePage() {
             <SectionHeading
               eyebrow="Gatherings"
               title="Upcoming events"
-              description="Dawn lectures, youth circles, and inter-chapter gatherings across the Valley."
+              description="Dawn lectures, youth circles, and Masjid gatherings across the Valley."
             />
             <ButtonLink href="/events" variant="outline" size="sm">
               View All Events
@@ -433,7 +435,7 @@ export default async function HomePage() {
               <EmptyState
                 icon={<Calendar className="h-5 w-5" />}
                 title="No upcoming events scheduled yet"
-                description="Published dawn gatherings and chapter programmes will appear here as coordinators schedule them."
+                description="Published dawn gatherings and Masjid programmes will appear here as representatives schedule them."
                 actionLabel="Browse Past & Upcoming Events"
                 actionHref="/events"
               />
@@ -467,7 +469,7 @@ export default async function HomePage() {
               <EmptyState
                 icon={<BookOpen className="h-5 w-5" />}
                 title="Resource library is being curated"
-                description="Administrators publish verified guides and articles here for families, youth, and chapter volunteers."
+                description="Administrators publish verified guides and articles here for families, youth, and local Masjid volunteers."
                 actionLabel="Visit Resource Library"
                 actionHref="/resources"
               />
@@ -504,16 +506,16 @@ export default async function HomePage() {
             Bring Rijāl al-Fajr to your local Masjid
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-sm sm:text-base leading-relaxed text-[#DCE6DE]">
-            Whether you want to join an existing chapter, volunteer, enquire as
-            a parent or guardian, or establish a chapter in your locality, we
-            welcome your sincere participation.
+            Whether you want to join an approved Masjid, volunteer, enquire as a
+            parent or guardian, or register a local Masjid community, we welcome
+            your sincere participation.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3.5">
             <Link
               href="/join"
               className="inline-flex items-center gap-2 rounded-xl bg-[#C6A66A] px-6 py-3.5 text-sm font-semibold text-[#17221E] transition hover:bg-[#d3b67d]"
             >
-              Apply to Join or Start a Chapter
+              Join or Register a Masjid
               <ArrowRight className="h-4 w-4" />
             </Link>
             <Link

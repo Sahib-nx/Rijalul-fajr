@@ -5,11 +5,24 @@ export interface ProcessedUploadImage {
   originalName: string;
   mainBlob: Blob;
   thumbBlob: Blob;
+  sha256: string;
+  thumbSha256: string;
   previewUrl: string;
   width: number;
   height: number;
   originalSize: number;
   compressedSize: number;
+}
+
+async function computeBlobSha256Hex(blob: Blob): Promise<string> {
+  if (typeof globalThis.crypto?.subtle?.digest !== "function") {
+    return "";
+  }
+  const buf = await blob.arrayBuffer();
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 const ALLOWED_INPUT_TYPES = new Set([
@@ -101,11 +114,18 @@ export async function processImageForUpload(
     );
   }
 
+  const [sha256, thumbSha256] = await Promise.all([
+    computeBlobSha256Hex(main.blob),
+    computeBlobSha256Hex(thumb.blob),
+  ]);
+
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     originalName: file.name,
     mainBlob: main.blob,
     thumbBlob: thumb.blob,
+    sha256,
+    thumbSha256,
     previewUrl: URL.createObjectURL(main.blob),
     width: main.width,
     height: main.height,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useActionState, useEffect, useRef, useState } from "react";
+import React, { useActionState, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,12 +18,12 @@ import {
 } from "@/components/ui/FormFields";
 import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
 import type { Chapter, JoinRequestType } from "@/lib/types/database";
-import { ShieldCheck } from "lucide-react";
+import { Search, ShieldCheck } from "lucide-react";
 
 const initialState: PublicFormState = {};
 
 export function JoinForm({
-  chapters,
+  chapters: masjids,
   initialType = "general_member",
   initialChapterId = "",
   defaultName = "",
@@ -41,10 +41,13 @@ export function JoinForm({
   existingChapterName?: string | null;
   hasPendingChapterRequest?: boolean;
 }) {
-  const chapterJoinClosed = Boolean(existingChapterName) || hasPendingChapterRequest;
-  const safeInitialType =
-    chapterJoinClosed && initialType === "general_member"
+  const masjidJoinClosed =
+    Boolean(existingChapterName) || hasPendingChapterRequest;
+  const safeInitialType: JoinRequestType =
+    masjidJoinClosed && initialType === "general_member"
       ? "volunteer"
+      : initialType === "new_chapter"
+      ? "general_member"
       : initialType;
 
   const [state, action, pending] = useActionState(
@@ -53,16 +56,38 @@ export function JoinForm({
   );
   const router = useRouter();
   const [requestType, setRequestType] = useState<JoinRequestType>(safeInitialType);
+  const [masjidFilter, setMasjidFilter] = useState("");
+  const [selectedMasjidId, setSelectedMasjidId] = useState(initialChapterId);
   const formRef = useRef<HTMLFormElement>(null);
   const { toast } = useToast();
 
+  const filteredMasjids = useMemo(() => {
+    const q = masjidFilter.trim().toLowerCase();
+    if (!q) return masjids;
+    return masjids.filter(
+      (m) =>
+        m.id === selectedMasjidId ||
+        m.name.toLowerCase().includes(q) ||
+        m.area.toLowerCase().includes(q) ||
+        m.district.toLowerCase().includes(q)
+    );
+  }, [masjids, masjidFilter, selectedMasjidId]);
+
   useEffect(() => {
     if (state.success) {
-      toast({ title: "Application submitted", description: state.success, type: "success" });
+      toast({
+        title: "Request submitted",
+        description: state.success,
+        type: "success",
+      });
       formRef.current?.reset();
       router.refresh();
     } else if (state.error) {
-      toast({ title: "Please review your form", description: state.error, type: "error" });
+      toast({
+        title: "Please review your form",
+        description: state.error,
+        type: "error",
+      });
     }
   }, [state, toast, router]);
 
@@ -86,29 +111,29 @@ export function JoinForm({
             href="/settings#applications"
             className="inline-block text-xs font-semibold underline underline-offset-4 hover:text-[#263B35]"
           >
-            View application status in Settings →
+            View or manage request status in Settings →
           </Link>
         </div>
       )}
 
-      {chapterJoinClosed && (
+      {masjidJoinClosed && (
         <div className="rounded-xl border border-[#C6A66A]/45 bg-[#F3F1E8] px-4 py-3 text-xs text-[#183D32] leading-relaxed space-y-1.5">
           <p className="font-semibold">
             {existingChapterName
               ? `You are already a member of ${existingChapterName}.`
-              : "You already have a pending chapter membership request."}
+              : "You already have a pending Masjid membership request."}
           </p>
           <p className="text-[#4D5E57]">
-            Members can belong to only one chapter at a time, so local chapter
-            membership applications are currently closed for your account.{" "}
+            Members belong to one Masjid at a time, so new general Masjid
+            membership requests are currently paused for your account.{" "}
             {existingChapterName ? (
               <>
-                To switch chapters,{" "}
+                To switch Masjids,{" "}
                 <Link
                   href="/profile"
                   className="font-semibold text-[#183D32] underline underline-offset-4"
                 >
-                  leave your current chapter in Profile
+                  leave your current Masjid in Profile
                 </Link>{" "}
                 first.{" "}
               </>
@@ -118,12 +143,19 @@ export function JoinForm({
                   href="/settings#applications"
                   className="font-semibold text-[#183D32] underline underline-offset-4"
                 >
-                  View your request status in Settings
+                  View or cancel your pending request in Settings
                 </Link>
                 .{" "}
               </>
             )}
-            Volunteer, Parent/Guardian, and New Chapter requests remain open below.
+            Volunteer and Parent/Guardian requests remain open below, or you can{" "}
+            <Link
+              href="/masjids/register"
+              className="font-semibold text-[#183D32] underline underline-offset-4"
+            >
+              register a new Masjid
+            </Link>
+            .
           </p>
         </div>
       )}
@@ -138,21 +170,18 @@ export function JoinForm({
           value={requestType}
           onChange={(e) => setRequestType(e.target.value as JoinRequestType)}
         >
-          <option value="general_member" disabled={chapterJoinClosed}>
+          <option value="general_member" disabled={masjidJoinClosed}>
             {existingChapterName
-              ? "General Membership — Unavailable (already in a chapter)"
+              ? "Join a Masjid — Unavailable (already in a Masjid)"
               : hasPendingChapterRequest
-              ? "General Membership — Unavailable (pending application active)"
-              : "General Membership — Connect with a local chapter"}
+              ? "Join a Masjid — Unavailable (pending request active)"
+              : "Join a Masjid — Connect with an approved local Masjid"}
           </option>
           <option value="volunteer">
             Volunteer Interest — Help organise dawn gatherings
           </option>
           <option value="parent_guardian">
             Parent / Guardian Enquiry — Enrol a child or teenager safely
-          </option>
-          <option value="new_chapter">
-            Establish a New Local Chapter — Propose a Masjid chapter
           </option>
         </SelectInput>
       </div>
@@ -190,7 +219,12 @@ export function JoinForm({
           <FieldLabel htmlFor="district" required>
             District in Kashmir
           </FieldLabel>
-          <SelectInput id="district" name="district" required defaultValue={defaultDistrict}>
+          <SelectInput
+            id="district"
+            name="district"
+            required
+            defaultValue={defaultDistrict}
+          >
             <option value="" disabled>
               Select district
             </option>
@@ -222,45 +256,43 @@ export function JoinForm({
             id="phone"
             name="phone"
             type="tel"
-            placeholder="Optional coordinator contact number"
+            placeholder="Optional contact number"
           />
           <FieldHint>
-            Used solely by authorised coordinators; never shown publicly.
+            Used solely by authorised administrators; never shown publicly.
           </FieldHint>
         </div>
 
-        {requestType !== "new_chapter" && (
-          <div>
-            <FieldLabel htmlFor="chapterId">Preferred Chapter</FieldLabel>
-            <SelectInput
-              id="chapterId"
-              name="chapterId"
-              defaultValue={initialChapterId}
-            >
-              <option value="">Not sure yet / Closest Masjid</option>
-              {chapters.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.district})
-                </option>
-              ))}
-            </SelectInput>
-          </div>
-        )}
-      </div>
-
-      {requestType === "new_chapter" && (
-        <div>
-          <FieldLabel htmlFor="proposedChapterName" required>
-            Proposed Chapter / Masjid Name
-          </FieldLabel>
-          <TextInput
-            id="proposedChapterName"
-            name="proposedChapterName"
-            required
-            placeholder="e.g., Masjid Ibrahim — Baramulla Chapter"
-          />
+        <div className="space-y-2">
+          <FieldLabel htmlFor="chapterId">Select Masjid</FieldLabel>
+          {masjids.length > 6 && (
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-[#4D5E57] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                aria-label="Filter Masjids list by name, area, or district"
+                value={masjidFilter}
+                onChange={(e) => setMasjidFilter(e.target.value)}
+                placeholder="Filter by Masjid, area, or district..."
+                className="w-full rounded-xl border border-[#183D32]/15 bg-[#F3F1E8]/50 pl-8 pr-3 py-1.5 text-xs text-[#17221E] focus:border-[#183D32] focus:outline-none"
+              />
+            </div>
+          )}
+          <SelectInput
+            id="chapterId"
+            name="chapterId"
+            value={selectedMasjidId}
+            onChange={(e) => setSelectedMasjidId(e.target.value)}
+          >
+            <option value="">Not sure yet / Closest approved Masjid</option>
+            {filteredMasjids.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} — {m.area}, {m.district}
+              </option>
+            ))}
+          </SelectInput>
         </div>
-      )}
+      </div>
 
       {requestType === "parent_guardian" && (
         <div className="rounded-2xl border border-[#183D32]/15 bg-[#F3F1E8] p-4 space-y-4">
@@ -307,9 +339,17 @@ export function JoinForm({
         />
       </div>
 
-      <Button type="submit" loading={pending} size="lg" className="w-full sm:w-auto">
-        Submit Application
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button type="submit" loading={pending} size="lg" className="w-full sm:w-auto">
+          Submit Request
+        </Button>
+        <Link
+          href="/masjids/register"
+          className="text-xs font-semibold text-[#183D32] underline underline-offset-4 hover:text-[#263B35]"
+        >
+          Need to register a new Masjid instead? →
+        </Link>
+      </div>
     </form>
   );
 }

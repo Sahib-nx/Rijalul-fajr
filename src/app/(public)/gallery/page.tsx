@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Community Gallery",
   description:
-    "Approved community photographs shared across local Rijāl al-Fajr Kashmir chapters.",
+    "Approved community photographs shared across local Rijāl al-Fajr Kashmir Masjids.",
 };
 
 export default async function GalleryPage({
@@ -30,7 +30,10 @@ export default async function GalleryPage({
   const chapterSlug = sp.chapter ?? "";
   const category = sp.category ?? "";
   const dateRange = sp.range ?? "";
-  const page = Math.max(1, Number(sp.page ?? 1) || 1);
+  const parsedPage = Number(sp.page ?? 1);
+  const page = Number.isFinite(parsedPage)
+    ? Math.max(1, Math.min(100_000, Math.floor(parsedPage)))
+    : 1;
 
   const { photos, totalCount, hasMore, chapters, isPreview } =
     await getPublicGalleryPhotos({
@@ -63,7 +66,7 @@ export default async function GalleryPage({
             Community Gallery
           </h1>
           <p className="mt-3 text-sm sm:text-base text-[#4D5E57] leading-relaxed">
-            Approved photographs from dawn gatherings and chapter activities
+            Approved photographs from dawn gatherings and Masjid activities
             across Kashmir. Pending or unapproved images are never displayed.
           </p>
         </div>
@@ -77,10 +80,10 @@ export default async function GalleryPage({
             <select
               name="chapter"
               defaultValue={chapterSlug}
-              aria-label="Filter by chapter"
+              aria-label="Filter by Masjid"
               className="w-full rounded-xl border border-[#183D32]/15 bg-[#F3F1E8]/50 px-3.5 py-2.5 text-sm text-[#17221E]"
             >
-              <option value="">All Chapters</option>
+              <option value="">All Masjids</option>
               {chapters.map((c) => (
                 <option key={c.id} value={c.slug}>
                   {c.name} ({c.district})

@@ -1,6 +1,7 @@
 import React from "react";
 import Link from "next/link";
-import { Sunrise, ShieldCheck, MapPin, Mail } from "lucide-react";
+import { ShieldCheck, MapPin, Mail } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 
 export function Footer() {
   return (
@@ -8,10 +9,11 @@ export function Footer() {
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#263B35] text-[#C6A66A] border border-[#C6A66A]/25">
-                <Sunrise className="h-5 w-5" />
-              </span>
+            <Link href="/" className="inline-flex items-center gap-3.5 group">
+              <BrandLogo
+                size="footer"
+                className="transition-transform duration-200 group-hover:scale-105"
+              />
               <div>
                 <p className="font-serif text-xl font-semibold text-white">
                   Rijāl al-Fajr Kashmir
@@ -20,7 +22,7 @@ export function Footer() {
                   رجال الفجر — كشمير
                 </p>
               </div>
-            </div>
+            </Link>
             <p className="text-sm leading-relaxed text-[#DCE6DE]/85">
               A community-driven initiative encouraging children, youth, and
               adults across the Kashmir Valley to rebuild a sincere, joyful bond
@@ -39,8 +41,8 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/chapters" className="hover:text-white transition">
-                  Explore Chapters
+                <Link href="/masjids" className="hover:text-white transition">
+                  Explore Masjids
                 </Link>
               </li>
               <li>
@@ -73,7 +75,12 @@ export function Footer() {
               </li>
               <li>
                 <Link href="/join" className="hover:text-white transition">
-                  Join or Start a Chapter
+                  Join a Masjid
+                </Link>
+              </li>
+              <li>
+                <Link href="/masjids/register" className="hover:text-white transition">
+                  Register a Masjid
                 </Link>
               </li>
               <li>

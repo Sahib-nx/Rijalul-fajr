@@ -8,16 +8,21 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CancelJoinRequestButton } from "./CancelJoinRequestButton";
 
 export function ChapterJoinButton({
   chapterId,
   initialJoined,
   isPending = false,
+  pendingRequestId = null,
+  masjidName = null,
   alreadyInChapterName = null,
 }: {
   chapterId: string;
   initialJoined: boolean;
   isPending?: boolean;
+  pendingRequestId?: string | null;
+  masjidName?: string | null;
   alreadyInChapterName?: string | null;
 }) {
   const router = useRouter();
@@ -44,8 +49,8 @@ export function ChapterJoinButton({
         setJoined(Boolean(res.joined));
         setConfirmOpen(false);
         toast({
-          title: "You have left the chapter",
-          description: "You may now apply to join another local chapter.",
+          title: "You have left this Masjid",
+          description: "You may now apply to join another approved Masjid.",
           type: "success",
         });
         router.refresh();
@@ -53,7 +58,7 @@ export function ChapterJoinButton({
         setConfirmOpen(false);
         toast({
           title: "Connection error",
-          description: "Could not leave chapter right now. Please try again.",
+          description: "Could not leave Masjid right now. Please try again.",
           type: "error",
         });
       }
@@ -70,13 +75,13 @@ export function ChapterJoinButton({
           loading={pending}
           onClick={() => setConfirmOpen(true)}
         >
-          Leave Chapter
+          Leave Masjid
         </Button>
         <ConfirmDialog
           open={confirmOpen}
-          title="Leave this chapter?"
-          description="Leaving removes your current chapter membership so you can apply to join another chapter if you wish."
-          confirmLabel="Leave Chapter"
+          title="Leave this Masjid?"
+          description="Leaving removes your current Masjid membership so you can apply to join another Masjid if you wish."
+          confirmLabel="Leave Masjid"
           loading={pending}
           onCancel={() => setConfirmOpen(false)}
           onConfirm={handleConfirmLeave}
@@ -87,9 +92,17 @@ export function ChapterJoinButton({
 
   if (isPending) {
     return (
-      <Link href="/settings#applications">
-        <Badge tone="warning">Application Pending</Badge>
-      </Link>
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href="/settings#applications">
+          <Badge tone="warning">Request Pending</Badge>
+        </Link>
+        {pendingRequestId && (
+          <CancelJoinRequestButton
+            requestId={pendingRequestId}
+            masjidName={masjidName}
+          />
+        )}
+      </div>
     );
   }
 
@@ -104,8 +117,8 @@ export function ChapterJoinButton({
   }
 
   return (
-    <ButtonLink href={`/join?chapter=${chapterId}`} size="sm">
-      Apply to Join Chapter
+    <ButtonLink href={`/join?masjid=${chapterId}`} size="sm">
+      Join This Masjid
     </ButtonLink>
   );
 }

@@ -8,6 +8,7 @@ import {
   HardDrive,
   Building2,
   MapPin,
+  CheckCircle2,
 } from "lucide-react";
 import { getSessionContext } from "@/lib/auth/session";
 import { redirect } from "next/navigation";
@@ -135,7 +136,11 @@ export default async function ProfilePage({
         <div className="rounded-3xl border border-[#183D32]/12 bg-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="forest">{profile.role.replace("_", " ")}</Badge>
+              <Badge tone="forest">
+                {profile.role === "chapter_coordinator"
+                  ? "Masjid coordinator"
+                  : profile.role.replace("_", " ")}
+              </Badge>
               {profile.district && <Badge tone="sage">{profile.district}</Badge>}
               {chapterEntries.map((entry) => (
                 <Badge key={entry.chapter.id} tone="gold">
@@ -162,6 +167,10 @@ export default async function ProfilePage({
           </div>
 
           <div className="flex flex-wrap gap-2.5">
+            <ButtonLink href="/salah-tracker" variant="outline" size="sm">
+              <CheckCircle2 className="h-4 w-4 text-[#1E5B46]" />
+              Salah Tracker
+            </ButtonLink>
             <ButtonLink href="/settings" variant="outline" size="sm">
               <Settings className="h-4 w-4" />
               Settings
@@ -173,23 +182,23 @@ export default async function ProfilePage({
           </div>
         </div>
 
-        {/* My Joined Chapters */}
+        {/* My Joined Masjids */}
         <section className="rounded-3xl border border-[#183D32]/12 bg-white p-6 sm:p-8 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-serif text-2xl font-semibold text-[#183D32]">
-                My Chapter Membership
+                My Masjid Membership
               </h2>
               <p className="text-sm text-[#4D5E57]">
-                Chapters you currently belong to or coordinate.
+                Local Masjid you currently belong to or coordinate.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <ButtonLink href="/settings#applications" variant="outline" size="sm">
-                Application Status
+                Request Status
               </ButtonLink>
-              <ButtonLink href="/chapters" variant="outline" size="sm">
-                Browse Chapters
+              <ButtonLink href="/masjids" variant="outline" size="sm">
+                Explore Masjids
               </ButtonLink>
             </div>
           </div>
@@ -197,11 +206,11 @@ export default async function ProfilePage({
           {chapterEntries.length === 0 ? (
             <div className="rounded-2xl border border-[#183D32]/10 bg-[#F3F1E8]/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <p className="text-sm text-[#4D5E57]">
-                You are not a member of any chapter yet. Apply to join a local
-                Masjid chapter to appear here.
+                You are not a member of any Masjid yet. Apply to join an
+                approved Masjid to appear here.
               </p>
               <ButtonLink href="/join" size="sm">
-                Apply to Join Chapter
+                Join a Masjid
               </ButtonLink>
             </div>
           ) : (
@@ -214,7 +223,7 @@ export default async function ProfilePage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#183D32]">
                       <Building2 className="h-3.5 w-3.5 text-[#C6A66A]" />
-                      {isCoordinator ? "Chapter Coordinator" : "Chapter Member"}
+                      {isCoordinator ? "Masjid Coordinator" : "Masjid Member"}
                     </div>
                     <Badge tone="sage">{chapter.district}</Badge>
                   </div>
@@ -242,22 +251,23 @@ export default async function ProfilePage({
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div className="flex flex-wrap gap-3 text-xs font-semibold text-[#183D32]">
                       <Link
-                        href={`/chapters/${chapter.slug}`}
+                        href={`/masjids/${chapter.slug}`}
                         className="underline underline-offset-4 hover:text-[#263B35]"
                       >
-                        Chapter Page →
+                        Masjid Details →
                       </Link>
                       <Link
                         href={`/community/${chapter.slug}`}
                         className="underline underline-offset-4 hover:text-[#263B35]"
                       >
-                        Chapter Feed →
+                        Masjid Feed →
                       </Link>
                     </div>
                     {joinedAt !== null && (
                       <ChapterJoinButton
                         chapterId={chapter.id}
                         initialJoined={true}
+                        masjidName={chapter.name}
                       />
                     )}
                   </div>

@@ -2,15 +2,16 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireActiveMember } from "@/lib/auth/session";
-import { getCachedAllActiveChapters } from "@/lib/data/public";
+import { getCachedAllActiveMasjids } from "@/lib/data/public";
 import { DEV_PREVIEW_CHAPTERS, isDevPreviewEnabled } from "@/lib/data/dev-preview";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { signOutAction } from "@/app/auth/actions";
 import { ProfileSettingsForm } from "@/components/community/ProfileSettingsForm";
 import { ChapterJoinButton } from "@/components/community/ChapterJoinButton";
+import { CancelJoinRequestButton } from "@/components/community/CancelJoinRequestButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import type { JoinRequestItem } from "@/lib/types/database";
+import type { Chapter, JoinRequestItem } from "@/lib/types/database";
 
 export const metadata: Metadata = {
   title: "Account Settings",
@@ -26,24 +27,44 @@ const REQUEST_STATUS_BADGE: Record<
   rejected: { tone: "danger", label: "Rejected" },
 };
 
+const MASJID_STATUS_BADGE: Record<
+  Chapter["status"],
+  { tone: "warning" | "success" | "danger" | "neutral"; label: string }
+> = {
+  pending: { tone: "warning", label: "Pending Review" },
+  active: { tone: "success", label: "Approved" },
+  rejected: { tone: "danger", label: "Rejected" },
+  suspended: { tone: "neutral", label: "Suspended" },
+  inactive: { tone: "neutral", label: "Suspended" },
+};
+
+const REQUEST_TYPE_LABELS: Record<JoinRequestItem["request_type"], string> = {
+  general_member: "Join Masjid",
+  volunteer: "Volunteer",
+  parent_guardian: "Parent / Guardian",
+  new_chapter: "Masjid Registration (Legacy)",
+};
+
 export default async function SettingsPage() {
   const session = await requireActiveMember("/settings");
-  const [{ chapters: liveChapters, hasError }, supabase] = await Promise.all([
-    getCachedAllActiveChapters(),
+  const [{ chapters: liveMasjids, hasError }, supabase] = await Promise.all([
+    getCachedAllActiveMasjids(),
     createSupabaseServerClient(),
   ]);
   const usePreview =
-    liveChapters.length === 0 && hasError && isDevPreviewEnabled();
-  const chapters = usePreview ? DEV_PREVIEW_CHAPTERS : liveChapters;
+    liveMasjids.length === 0 && hasError && isDevPreviewEnabled();
+  const masjids = usePreview ? DEV_PREVIEW_CHAPTERS : liveMasjids;
   const isPreview = usePreview;
 
   let joinedSet = new Set<string>();
   let myRequests: JoinRequestItem[] = [];
+  let myRegisteredMasjids: Chapter[] = [];
 
   if (supabase) {
     const [
       { data: membershipRows, error: memErr },
       { data: requestRows, error: reqErr },
+      myMasjidsRes,
     ] = await Promise.all([
       supabase
         .from("chapter_members")
@@ -53,6 +74,11 @@ export default async function SettingsPage() {
         .from("join_requests")
         .select("*")
         .eq("applicant_id", session.userId)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("chapters")
+        .select("*")
+        .eq("submitted_by", session.userId)
         .order("created_at", { ascending: false }),
     ]);
 
@@ -66,10 +92,13 @@ export default async function SettingsPage() {
       (membershipRows ?? []).map((r) => r.chapter_id as string)
     );
     myRequests = (requestRows ?? []) as JoinRequestItem[];
+    if (!myMasjidsRes.error && Array.isArray(myMasjidsRes.data)) {
+      myRegisteredMasjids = myMasjidsRes.data as Chapter[];
+    }
   }
 
-  const chapterById = new Map(chapters.map((c) => [c.id, c]));
-  const joinedChapters = chapters.filter((c) => joinedSet.has(c.id));
+  const masjidById = new Map(masjids.map((c) => [c.id, c]));
+  const joinedMasjids = masjids.filter((c) => joinedSet.has(c.id));
 
   return (
     <div className="py-10 sm:py-14">
@@ -102,52 +131,125 @@ export default async function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-serif text-2xl font-semibold text-[#183D32]">
-                My Chapter Memberships
+                My Masjid Membership
               </h2>
               <p className="text-sm text-[#4D5E57]">
-                Chapters you have been approved to join. Their updates appear in
-                your &ldquo;My Chapter&rdquo; feed.
+                The local Masjid you belong to. Updates from your Masjid appear
+                in your &ldquo;My Masjid&rdquo; feed.
               </p>
             </div>
-            <ButtonLink href="/chapters" variant="outline" size="sm">
-              Browse Chapters
+            <ButtonLink href="/masjids" variant="outline" size="sm">
+              Explore Masjids
             </ButtonLink>
           </div>
 
-          {isPreview || joinedChapters.length === 0 ? (
+          {isPreview || joinedMasjids.length === 0 ? (
             <div className="rounded-2xl border border-[#183D32]/10 bg-[#F3F1E8]/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <p className="text-sm text-[#4D5E57]">
-                You are not enrolled in a chapter yet. Submit an application to
-                join a local chapter.
+                You are not a member of a Masjid yet. Submit a request to join
+                an approved local Masjid.
               </p>
               <ButtonLink href="/join" size="sm">
-                Apply to Join
+                Join a Masjid
               </ButtonLink>
             </div>
           ) : (
             <div className="divide-y divide-[#183D32]/10">
-              {joinedChapters.map((chapter) => (
+              {joinedMasjids.map((masjid) => (
                 <div
-                  key={chapter.id}
+                  key={masjid.id}
                   className="py-3.5 flex flex-wrap items-center justify-between gap-4"
                 >
                   <div>
                     <Link
-                      href={`/chapters/${chapter.slug}`}
+                      href={`/masjids/${masjid.slug}`}
                       className="text-sm font-semibold text-[#183D32] hover:underline underline-offset-4"
                     >
-                      {chapter.name}
+                      {masjid.name}
                     </Link>
                     <p className="text-xs text-[#4D5E57]">
-                      {chapter.area}, {chapter.district}
+                      {masjid.area}, {masjid.district}
                     </p>
                   </div>
                   <ChapterJoinButton
-                    chapterId={chapter.id}
+                    chapterId={masjid.id}
                     initialJoined={true}
+                    masjidName={masjid.name}
                   />
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        <section
+          id="masjids"
+          className="rounded-3xl border border-[#183D32]/12 bg-white p-6 sm:p-8 space-y-4 scroll-mt-24"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-serif text-2xl font-semibold text-[#183D32]">
+                My Masjid Registrations
+              </h2>
+              <p className="text-sm text-[#4D5E57]">
+                Masjids you have submitted for listing in Rijāl al-Fajr Kashmir.
+              </p>
+            </div>
+            <ButtonLink href="/masjids/register" variant="outline" size="sm">
+              Register a Masjid
+            </ButtonLink>
+          </div>
+
+          {myRegisteredMasjids.length === 0 ? (
+            <p className="text-sm text-[#4D5E57]">
+              You have not registered a Masjid listing yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {myRegisteredMasjids.map((masjid) => {
+                const statusInfo = MASJID_STATUS_BADGE[masjid.status];
+                return (
+                  <div
+                    key={masjid.id}
+                    className="rounded-2xl border border-[#183D32]/10 bg-[#F3F1E8]/55 p-4 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={statusInfo.tone}>
+                          {statusInfo.label}
+                        </Badge>
+                        <span className="text-sm font-semibold text-[#183D32]">
+                          {masjid.name}
+                        </span>
+                      </div>
+                      <span className="text-xs text-[#4D5E57]">
+                        Submitted{" "}
+                        {new Intl.DateTimeFormat("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        }).format(new Date(masjid.created_at))}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#4D5E57]">
+                      {masjid.area}, {masjid.district}
+                    </p>
+                    {masjid.status === "active" && (
+                      <Link
+                        href={`/masjids/${masjid.slug}`}
+                        className="inline-block text-xs font-semibold text-[#183D32] underline underline-offset-4"
+                      >
+                        View public Masjid page →
+                      </Link>
+                    )}
+                    {masjid.rejection_reason && (
+                      <p className="rounded-xl bg-white/85 px-3 py-2 text-xs text-[#263B35]">
+                        Review note: {masjid.rejection_reason}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -159,28 +261,28 @@ export default async function SettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-serif text-2xl font-semibold text-[#183D32]">
-                My Chapter &amp; Join Applications
+                My Masjid Join &amp; Participation Requests
               </h2>
               <p className="text-sm text-[#4D5E57]">
-                Track approval status for your submitted requests. Approved
-                chapter requests enrol you automatically.
+                Track approval status for your requests. Approved Masjid
+                membership requests enrol you automatically.
               </p>
             </div>
             <ButtonLink href="/join" size="sm">
-              New Application
+              New Request
             </ButtonLink>
           </div>
 
           {myRequests.length === 0 ? (
             <p className="text-sm text-[#4D5E57]">
-              You have not submitted any chapter or membership applications yet.
+              You have not submitted any Masjid membership requests yet.
             </p>
           ) : (
             <div className="space-y-3">
               {myRequests.map((req) => {
                 const statusInfo = REQUEST_STATUS_BADGE[req.status];
-                const targetChapter = req.chapter_id
-                  ? chapterById.get(req.chapter_id)
+                const targetMasjid = req.chapter_id
+                  ? masjidById.get(req.chapter_id)
                   : undefined;
 
                 return (
@@ -194,12 +296,13 @@ export default async function SettingsPage() {
                           {statusInfo.label}
                         </Badge>
                         <Badge tone="gold">
-                          {req.request_type.replace("_", " ")}
+                          {REQUEST_TYPE_LABELS[req.request_type] ??
+                            req.request_type.replace("_", " ")}
                         </Badge>
                         <span className="text-sm font-semibold text-[#183D32]">
-                          {targetChapter?.name ??
+                          {targetMasjid?.name ??
                             req.proposed_chapter_name ??
-                            "General Chapter Enquiry"}
+                            "General Masjid Enquiry"}
                         </span>
                       </div>
                       <span className="text-xs text-[#4D5E57]">
@@ -212,25 +315,35 @@ export default async function SettingsPage() {
                       </span>
                     </div>
 
-                    <p className="text-xs text-[#4D5E57]">
-                      {req.area}, {req.district}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-[#4D5E57]">
+                        {req.area}, {req.district}
+                      </p>
+                      {req.status === "pending" && (
+                        <CancelJoinRequestButton
+                          requestId={req.id}
+                          masjidName={
+                            targetMasjid?.name ?? req.proposed_chapter_name
+                          }
+                        />
+                      )}
+                    </div>
 
-                    {req.status === "approved" && targetChapter && (
+                    {req.status === "approved" && targetMasjid && (
                       <p className="text-xs font-medium text-[#183D32]">
-                        You are enrolled in this chapter.{" "}
+                        You are enrolled in this Masjid.{" "}
                         <Link
-                          href={`/chapters/${targetChapter.slug}`}
+                          href={`/masjids/${targetMasjid.slug}`}
                           className="underline underline-offset-4"
                         >
-                          Open chapter page →
+                          Open Masjid page →
                         </Link>
                       </p>
                     )}
 
                     {req.review_note && (
                       <p className="rounded-xl bg-white/80 px-3 py-2 text-xs text-[#263B35]">
-                        Moderator note: {req.review_note}
+                        Review note: {req.review_note}
                       </p>
                     )}
                   </div>

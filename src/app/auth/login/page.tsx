@@ -23,7 +23,7 @@ export default async function LoginPage({
         Welcome back
       </h1>
       <p className="mt-2 text-sm text-[#4D5E57]">
-        Sign in to connect with your local Masjid chapter and community.
+        Sign in to connect with your local Masjid community.
       </p>
 
       {params.error === "auth_callback_failed" && (

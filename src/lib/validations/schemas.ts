@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
+import { isValidYmd } from "@/lib/constants/salah";
 
 export const loginSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address."),
@@ -89,7 +90,7 @@ export const joinRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["proposedChapterName"],
-        message: "Please propose a name for the local Masjid chapter.",
+        message: "Please enter the Masjid name.",
       });
     }
     if (data.requestType === "parent_guardian" && !data.guardianConsent) {
@@ -124,7 +125,7 @@ export const POST_CATEGORIES = [
 
 export const createPostSchema = z
   .object({
-    chapterId: z.string().uuid("Please select an active chapter."),
+    chapterId: z.string().uuid("Please select an approved Masjid."),
     content: z
       .string()
       .trim()
@@ -190,7 +191,11 @@ export const eventRegistrationSchema = z
 
 export const chapterSchema = z.object({
   id: z.string().uuid().optional(),
-  name: z.string().trim().min(3).max(100),
+  name: z
+    .string()
+    .trim()
+    .min(3, "Masjid name must be at least 3 characters.")
+    .max(100, "Masjid name must be 100 characters or fewer."),
   slug: z
     .string()
     .trim()
@@ -198,12 +203,101 @@ export const chapterSchema = z.object({
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
       "Slug may only contain lowercase letters, numbers, and hyphens."
     ),
-  district: z.enum(KASHMIR_DISTRICTS),
-  area: z.string().trim().min(2).max(100),
-  description: z.string().trim().min(10).max(2000),
+  district: z.enum(KASHMIR_DISTRICTS, {
+    error: "Please select a district in Kashmir.",
+  }),
+  area: z
+    .string()
+    .trim()
+    .min(2, "Area / locality must be at least 2 characters.")
+    .max(100, "Area / locality must be 100 characters or fewer."),
+  address: z
+    .string()
+    .trim()
+    .max(300, "Full address must be 300 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  landmark: z
+    .string()
+    .trim()
+    .max(180, "Nearby landmark must be 180 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  description: z
+    .string()
+    .trim()
+    .max(2000, "Description must be 2000 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
   approvedContact: z.string().trim().max(160).optional().or(z.literal("")),
   coordinatorId: z.string().uuid().optional().or(z.literal("")),
-  status: z.enum(["pending", "active", "inactive"]),
+  status: z.enum(["pending", "active", "rejected", "suspended", "inactive"]),
+});
+
+export function isValidPhoneNumber(phone: string): boolean {
+  const trimmed = phone.trim();
+  if (!/^[+\d\s()-]{7,25}$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+export const masjidRegistrationSchema = z.object({
+  masjidName: z
+    .string()
+    .trim()
+    .min(3, "Masjid name must be at least 3 characters.")
+    .max(100, "Masjid name must be 100 characters or fewer."),
+  area: z
+    .string()
+    .trim()
+    .min(2, "Please provide the Masjid area or locality.")
+    .max(100, "Area / locality must be 100 characters or fewer."),
+  district: z.enum(KASHMIR_DISTRICTS, {
+    error: "Please select a district in Kashmir.",
+  }),
+  address: z
+    .string()
+    .trim()
+    .max(300, "Full address must be 300 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  landmark: z
+    .string()
+    .trim()
+    .max(180, "Nearby landmark must be 180 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  description: z
+    .string()
+    .trim()
+    .max(2000, "Description must be 2000 characters or fewer.")
+    .optional()
+    .or(z.literal("")),
+  representativeName: z
+    .string()
+    .trim()
+    .min(2, "Representative name must be at least 2 characters.")
+    .max(100, "Representative name must be 100 characters or fewer."),
+  representativePhone: z
+    .string()
+    .trim()
+    .min(7, "Please enter a valid contact number.")
+    .max(25, "Contact number must be 25 characters or fewer.")
+    .refine(
+      isValidPhoneNumber,
+      "Please enter a valid phone number (7–15 digits)."
+    ),
+  representativeEmail: z
+    .string()
+    .trim()
+    .email("Please enter a valid email address.")
+    .max(254, "Email address looks too long."),
+  authorizationConfirmed: z
+    .boolean()
+    .refine(
+      (v) => v === true,
+      "Please confirm that you are authorised to submit this Masjid registration request or have permission to use the Masjid's name."
+    ),
 });
 
 export const eventSchema = z.object({
@@ -220,6 +314,7 @@ export const eventSchema = z.object({
   endsAt: z.string().optional().or(z.literal("")),
   locationSummary: z.string().trim().min(3).max(180),
   coverImageUrl: z.string().trim().url().optional().or(z.literal("")),
+  coverMediaAssetId: z.string().uuid().optional().nullable().or(z.literal("")),
   registrationRequired: z.boolean().default(false),
   maxCapacity: z.coerce.number().int().positive().optional().or(z.literal(0)),
   status: z.enum(["draft", "published", "cancelled"]),
@@ -233,6 +328,52 @@ export const eventReminderSchema = z.object({
   eventId: z.string().uuid(),
   audience: z.enum(["all_members", "registered_only"]).default("all_members"),
   customNote: z.string().trim().max(240).optional().or(z.literal("")),
+});
+
+export const curatedSignUploadSchema = z.object({
+  purpose: z.literal("event_cover").default("event_cover"),
+  overrideUsageGuard: z.boolean().optional().default(false),
+  overrideReason: z.string().trim().max(500).optional(),
+});
+
+export const curatedConfirmUploadSchema = z.object({
+  intentId: z.string().uuid(),
+  version: z.coerce.number().int().positive("Cloudinary upload version is required."),
+  signature: z
+    .string()
+    .trim()
+    .regex(/^[a-f0-9]{40,64}$/i, "Valid Cloudinary upload signature is required."),
+});
+
+export const PRAYER_NAME_VALUES = [
+  "fajr",
+  "dhuhr",
+  "asr",
+  "maghrib",
+  "isha",
+] as const;
+
+export const SALAH_STATUS_VALUES = [
+  "on_time",
+  "late",
+  "missed",
+  "not_applicable",
+] as const;
+
+export const salahDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must use YYYY-MM-DD format.")
+  .refine(isValidYmd, "Please choose a valid calendar date.");
+
+export const salahUpsertSchema = z.object({
+  prayerDate: salahDateSchema,
+  prayerName: z.enum(PRAYER_NAME_VALUES),
+  status: z.enum(SALAH_STATUS_VALUES),
+});
+
+export const salahClearSchema = z.object({
+  prayerDate: salahDateSchema,
+  prayerName: z.enum(PRAYER_NAME_VALUES),
 });
 
 export const RESOURCE_TYPES = [

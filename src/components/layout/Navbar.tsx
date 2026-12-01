@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, Sunrise, User, ShieldCheck, Bell } from "lucide-react";
+import { Menu, X, User, ShieldCheck, Bell, CheckCircle2 } from "lucide-react";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 
 export interface NavUserSummary {
   id: string;
@@ -14,7 +15,7 @@ export interface NavUserSummary {
 
 const publicLinks = [
   { href: "/about", label: "About" },
-  { href: "/chapters", label: "Chapters" },
+  { href: "/masjids", label: "Masjids" },
   { href: "/events", label: "Events" },
   { href: "/gallery", label: "Gallery" },
   { href: "/resources", label: "Resources" },
@@ -42,12 +43,14 @@ export function Navbar({
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link
           href="/"
-          className="flex items-center gap-3 group"
+          className="flex items-center gap-2.5 group shrink-0"
           onClick={() => setMobileOpen(false)}
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#183D32] text-[#C6A66A] shadow-sm transition-transform duration-200 group-hover:scale-105">
-            <Sunrise className="h-5 w-5" />
-          </span>
+          <BrandLogo
+            size="header"
+            priority
+            className="transition-transform duration-200 group-hover:scale-105"
+          />
           <div className="leading-tight">
             <span className="block font-serif text-lg font-semibold tracking-tight text-[#183D32]">
               Rijāl al-Fajr
@@ -91,6 +94,13 @@ export function Navbar({
             />
           ) : user ? (
             <>
+              <Link
+                href="/salah-tracker"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#183D32]/15 bg-[#F4F6F1] px-3 py-1.5 text-xs font-semibold text-[#183D32] hover:bg-[#DCE6DE]/70 transition"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-[#1E5B46]" />
+                Salah Tracker
+              </Link>
               <Link
                 href="/notifications"
                 aria-label="Notifications"
@@ -179,6 +189,14 @@ export function Navbar({
                   />
                 ) : user ? (
                   <>
+                    <Link
+                      href="/salah-tracker"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-[#183D32] bg-[#F4F6F1] border border-[#183D32]/15"
+                    >
+                      <CheckCircle2 className="h-4 w-4 text-[#1E5B46]" />
+                      <span>Salah Tracker</span>
+                    </Link>
                     <Link
                       href="/notifications"
                       onClick={() => setMobileOpen(false)}

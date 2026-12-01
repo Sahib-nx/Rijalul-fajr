@@ -3,10 +3,13 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { mediaService, MEDIA_QUOTAS } from "@/lib/media/media-service";
+import { isCloudinaryConfigured } from "@/lib/media/cloudinary-client";
+import { buildAuthenticatedGalleryUrls } from "@/lib/media/cloudinary-url";
 import type {
   Chapter,
   EventItem,
   JoinRequestItem,
+  MasjidRegistrationDetails,
   Post,
   PostImage,
   Profile,
@@ -19,6 +22,10 @@ export interface AdminOverviewMetrics {
   totalMembers: number;
   activeChapters: number;
   totalChapters: number;
+  pendingMasjids: number;
+  rejectedMasjids: number;
+  suspendedMasjids: number;
+  totalMasjidMemberships: number;
   pendingPosts: number;
   upcomingEvents: number;
   pendingJoinRequests: number;
@@ -45,6 +52,10 @@ export async function getAdminOverviewMetrics(): Promise<{
         totalMembers: 0,
         activeChapters: 0,
         totalChapters: 0,
+        pendingMasjids: 0,
+        rejectedMasjids: 0,
+        suspendedMasjids: 0,
+        totalMasjidMemberships: 0,
         pendingPosts: 0,
         upcomingEvents: 0,
         pendingJoinRequests: 0,
@@ -75,6 +86,10 @@ export async function getAdminOverviewMetrics(): Promise<{
     total_members: number | string;
     active_chapters: number | string;
     total_chapters: number | string;
+    pending_masjids?: number | string;
+    rejected_masjids?: number | string;
+    suspended_masjids?: number | string;
+    total_masjid_memberships?: number | string;
     pending_posts: number | string;
     upcoming_events: number | string;
     pending_join_requests: number | string;
@@ -85,11 +100,15 @@ export async function getAdminOverviewMetrics(): Promise<{
   let metrics: AdminOverviewMetrics;
   const rpcRow = statsRpc.data as OverviewStatsRow | null;
 
-  if (!statsRpc.error && rpcRow) {
+  if (!statsRpc.error && rpcRow && rpcRow.pending_masjids !== undefined) {
     metrics = {
       totalMembers: Number(rpcRow.total_members) || 0,
       activeChapters: Number(rpcRow.active_chapters) || 0,
       totalChapters: Number(rpcRow.total_chapters) || 0,
+      pendingMasjids: Number(rpcRow.pending_masjids) || 0,
+      rejectedMasjids: Number(rpcRow.rejected_masjids) || 0,
+      suspendedMasjids: Number(rpcRow.suspended_masjids) || 0,
+      totalMasjidMemberships: Number(rpcRow.total_masjid_memberships) || 0,
       pendingPosts: Number(rpcRow.pending_posts) || 0,
       upcomingEvents: Number(rpcRow.upcoming_events) || 0,
       pendingJoinRequests: Number(rpcRow.pending_join_requests) || 0,
@@ -102,6 +121,7 @@ export async function getAdminOverviewMetrics(): Promise<{
     const [
       membersCount,
       chaptersStatusRows,
+      membershipsCount,
       pendingPostsCount,
       upcomingEventsCount,
       pendingJoinCount,
@@ -110,6 +130,9 @@ export async function getAdminOverviewMetrics(): Promise<{
     ] = await Promise.all([
       supabase.from("profiles").select("id", { count: "exact", head: true }),
       supabase.from("chapters").select("status"),
+      supabase
+        .from("chapter_members")
+        .select("id", { count: "exact", head: true }),
       supabase
         .from("posts")
         .select("id", { count: "exact", head: true })
@@ -133,6 +156,11 @@ export async function getAdminOverviewMetrics(): Promise<{
     const chapterList = chaptersStatusRows.data ?? [];
     const totalChapters = chapterList.length;
     const activeChapters = chapterList.filter((c) => c.status === "active").length;
+    const pendingMasjids = chapterList.filter((c) => c.status === "pending").length;
+    const rejectedMasjids = chapterList.filter((c) => c.status === "rejected").length;
+    const suspendedMasjids = chapterList.filter(
+      (c) => c.status === "suspended" || c.status === "inactive"
+    ).length;
 
     let storageBytesUsed =
       typeof storageRpc.data === "number" || typeof storageRpc.data === "string"
@@ -171,6 +199,10 @@ export async function getAdminOverviewMetrics(): Promise<{
       totalMembers: membersCount.count ?? 0,
       activeChapters,
       totalChapters,
+      pendingMasjids,
+      rejectedMasjids,
+      suspendedMasjids,
+      totalMasjidMemberships: membershipsCount.count ?? 0,
       pendingPosts: pendingPostsCount.count ?? 0,
       upcomingEvents: upcomingEventsCount.count ?? 0,
       pendingJoinRequests: pendingJoinCount.count ?? 0,
@@ -288,6 +320,7 @@ export async function getAdminChaptersAndRequests(
   chapters: Chapter[];
   coordinators: Profile[];
   joinRequests: JoinRequestItem[];
+  registrationDetailsByChapterId: Record<string, MasjidRegistrationDetails>;
   chapterMembers: Array<{
     id: string;
     chapter_id: string;
@@ -308,6 +341,7 @@ export async function getAdminChaptersAndRequests(
     status: string;
     created_at: string;
   }>;
+  totalMembershipCount: number;
 }> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
@@ -315,17 +349,18 @@ export async function getAdminChaptersAndRequests(
       chapters: [],
       coordinators: [],
       joinRequests: [],
+      registrationDetailsByChapterId: {},
       chapterMembers: [],
       activeMembers: [],
       announcements: [],
+      totalMembershipCount: 0,
     };
   }
 
   let chaptersQuery = supabase
     .from("chapters")
     .select("*")
-    .order("district", { ascending: true })
-    .order("name", { ascending: true });
+    .order("created_at", { ascending: false });
 
   if (viewerRole === "chapter_coordinator") {
     chaptersQuery = chaptersQuery.eq("coordinator_id", viewerId);
@@ -338,6 +373,8 @@ export async function getAdminChaptersAndRequests(
     { data: coordinators, error: coordErr },
     { data: joinRequests, error: joinReqErr },
     { data: activeMemberRows, error: activeMembersErr },
+    regDetailsRes,
+    membershipTotalRes,
   ] = await Promise.all([
     chaptersQuery,
     isModOrAdmin
@@ -363,13 +400,34 @@ export async function getAdminChaptersAndRequests(
           .order("display_name", { ascending: true })
           .limit(100)
       : Promise.resolve({ data: [], error: null }),
+    isModOrAdmin
+      ? supabase
+          .from("masjid_registration_details")
+          .select("*")
+          .limit(500)
+      : Promise.resolve({ data: [], error: null }),
+    isModOrAdmin
+      ? supabase
+          .from("chapter_members")
+          .select("id", { count: "exact", head: true })
+      : Promise.resolve({ count: 0, error: null }),
   ]);
 
   const firstErr = chaptersErr ?? coordErr ?? joinReqErr ?? activeMembersErr;
   if (firstErr) {
     throw new Error(
-      `Unable to load chapters and join requests: ${firstErr.message}`
+      `Unable to load Masjids and requests: ${firstErr.message}`
     );
+  }
+
+  const registrationDetailsByChapterId: Record<
+    string,
+    MasjidRegistrationDetails
+  > = {};
+  if (!regDetailsRes.error && Array.isArray(regDetailsRes.data)) {
+    for (const row of regDetailsRes.data as MasjidRegistrationDetails[]) {
+      registrationDetailsByChapterId[row.chapter_id] = row;
+    }
   }
 
   const chapterRows = (chapters ?? []) as Chapter[];
@@ -454,11 +512,17 @@ export async function getAdminChaptersAndRequests(
     chapters: chapterRows,
     coordinators: (coordinators ?? []) as Profile[],
     joinRequests: (joinRequests ?? []) as JoinRequestItem[],
+    registrationDetailsByChapterId,
     chapterMembers,
     activeMembers,
     announcements,
+    totalMembershipCount: isModOrAdmin
+      ? (membershipTotalRes.count ?? chapterMembers.length)
+      : chapterMembers.length,
   };
 }
+
+export const getAdminMasjidsAndRequests = getAdminChaptersAndRequests;
 
 export async function getAdminCommentsAndHistory(
   mode: "comments" | "history" | "both" = "both"
@@ -592,7 +656,11 @@ export async function getAdminPostsForModeration(
   const pendingPaths: string[] = [];
   for (const post of posts) {
     for (const img of post.images ?? []) {
-      if (img.storage_bucket === "community-media-pending") {
+      if (
+        img.storage_bucket === "community-media-pending" &&
+        img.storage_path &&
+        img.thumbnail_path
+      ) {
         pendingPaths.push(img.storage_path, img.thumbnail_path);
       }
     }
@@ -620,6 +688,7 @@ export async function getAdminPostsForModeration(
     });
   }
 
+  const cloudinaryReady = isCloudinaryConfigured();
   return posts.map((post) => {
     const resolvedImages: PostImage[] = (post.images ?? [])
       .slice()
@@ -628,10 +697,33 @@ export async function getAdminPostsForModeration(
         let resolvedUrl: string | undefined;
         let resolvedThumb: string | undefined;
 
-        if (img.storage_bucket === "community-media-pending") {
+        if (
+          post.status === "approved" &&
+          (img.storage_provider === "cloudinary" || img.storage_bucket === "cloudinary") &&
+          img.cloudinary_public_id &&
+          img.cloudinary_version &&
+          cloudinaryReady
+        ) {
+          const urls = buildAuthenticatedGalleryUrls({
+            publicId: img.cloudinary_public_id,
+            version: img.cloudinary_version,
+            format: img.cloudinary_format,
+            eagerTransform: img.cloudinary_eager_transform,
+          });
+          resolvedUrl = urls.fullUrl;
+          resolvedThumb = urls.thumbnailUrl;
+        } else if (
+          img.storage_bucket === "community-media-pending" &&
+          img.storage_path &&
+          img.thumbnail_path
+        ) {
           resolvedUrl = signedUrlMap[img.storage_path];
           resolvedThumb = signedUrlMap[img.thumbnail_path];
-        } else {
+        } else if (
+          img.storage_bucket === "community-media-public" &&
+          img.storage_path &&
+          img.thumbnail_path
+        ) {
           resolvedUrl = supabase.storage
             .from("community-media-public")
             .getPublicUrl(img.storage_path).data.publicUrl;

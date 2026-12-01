@@ -1,13 +1,13 @@
 import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import Image from "next/image";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Calendar, Clock, MapPin, Building2 } from "lucide-react";
 import { getEventBySlug } from "@/lib/data/public";
 import { Badge } from "@/components/ui/Badge";
 import { DevPreviewBanner } from "@/components/ui/DevPreviewBanner";
 import { EventRegistrationForm } from "@/components/public/EventRegistrationForm";
+import { SafeCommunityImage } from "@/components/community/SafeCommunityImage";
 
 export async function generateMetadata({
   params,
@@ -100,12 +100,10 @@ export default async function EventDetailPage({
           <div className="lg:col-span-7 rounded-3xl border border-[#183D32]/12 bg-white overflow-hidden">
             {event.cover_image_url && (
               <div className="relative aspect-[16/9] w-full bg-[#F3F1E8]">
-                <Image
+                <SafeCommunityImage
                   src={event.cover_image_url}
                   alt={event.title}
-                  fill
                   sizes="(max-width: 1024px) 100vw, 600px"
-                  unoptimized={event.cover_image_url.startsWith("http")}
                   className="object-cover"
                 />
               </div>

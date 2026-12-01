@@ -6,8 +6,10 @@ const proxyTimedFetch = createTimedFetch(4500);
 
 const PROTECTED_MEMBER_PREFIXES = [
   "/community/create",
+  "/masjids/register",
   "/notifications",
   "/profile",
+  "/salah-tracker",
   "/settings",
 ];
 

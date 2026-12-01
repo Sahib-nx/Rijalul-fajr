@@ -41,6 +41,7 @@ function loadEnvLocal() {
 const PUBLIC_TABLES = [
   "profiles",
   "chapters",
+  "masjid_registration_details",
   "chapter_members",
   "posts",
   "post_images",

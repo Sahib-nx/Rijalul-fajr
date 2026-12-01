@@ -3,11 +3,12 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Newspaper, PenSquare, Bell, User, Settings } from "lucide-react";
+import { Newspaper, PenSquare, Bell, User, Settings, CheckCircle2 } from "lucide-react";
 
 const LINKS = [
   { href: "/community", label: "Feed", icon: Newspaper },
   { href: "/community/create", label: "Share Activity", icon: PenSquare },
+  { href: "/salah-tracker", label: "Salah Tracker", icon: CheckCircle2 },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/profile", label: "Profile", icon: User },
   { href: "/settings", label: "Settings", icon: Settings },

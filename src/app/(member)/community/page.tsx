@@ -14,14 +14,14 @@ import { FeedSkeleton } from "@/components/ui/Skeleton";
 export const metadata: Metadata = {
   title: "Community Feed",
   description:
-    "Approved community reflections and chapter updates across Rijāl al-Fajr Kashmir.",
+    "Approved community reflections and local Masjid updates across Rijāl al-Fajr Kashmir.",
 };
 
 const TABS: { key: FeedFilter; label: string }[] = [
   { key: "for-you", label: "For You" },
   { key: "latest", label: "Latest" },
-  { key: "my-chapter", label: "My Chapter" },
-  { key: "explore", label: "Explore Chapters" },
+  { key: "my-chapter", label: "My Masjid" },
+  { key: "explore", label: "Explore Masjids" },
 ];
 
 function buildFeedUrl(
@@ -67,10 +67,10 @@ async function CommunityFeedStream({
         chapters.length === 0 ? (
           <EmptyState
             icon={<Compass className="h-5 w-5" />}
-            title="No active chapters yet"
-            description="Once chapters are activated by administrators, you can browse their dedicated community feeds here."
-            actionLabel="Request a Chapter"
-            actionHref="/join?type=new_chapter"
+            title="No approved Masjids yet"
+            description="Once Masjids are approved by administrators, you can browse their dedicated community feeds here."
+            actionLabel="Register a Masjid"
+            actionHref="/masjids/register"
           />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -94,8 +94,8 @@ async function CommunityFeedStream({
       ) : activeTab === "my-chapter" && !session ? (
         <EmptyState
           icon={<Users className="h-5 w-5" />}
-          title="Sign in to view your chapter feed"
-          description="Sign in and select your local chapters in Settings to follow updates from your neighbourhood Masjid."
+          title="Sign in to view your Masjid feed"
+          description="Sign in and join an approved Masjid in the directory to follow local community updates here."
           actionLabel="Sign In"
           actionHref="/auth/login?redirectTo=/community?tab=my-chapter"
         />
@@ -104,21 +104,21 @@ async function CommunityFeedStream({
           icon={<Users className="h-5 w-5" />}
           title={
             activeTab === "my-chapter"
-              ? "No posts from your followed chapters yet"
+              ? "No posts from your Masjid yet"
               : "No approved community posts matching your filters"
           }
           description={
             activeTab === "my-chapter"
-              ? "Follow active chapters in Settings or share the first moderated activity from your chapter."
+              ? "Join an approved Masjid or share the first moderated activity from your local Masjid."
               : "Approved member reflections and photographs will appear here once reviewed by moderators."
           }
           actionLabel={
             activeTab === "my-chapter"
-              ? "Manage Chapters"
+              ? "Explore Masjids"
               : "Share a Reflection"
           }
           actionHref={
-            activeTab === "my-chapter" ? "/settings" : "/community/create"
+            activeTab === "my-chapter" ? "/masjids" : "/community/create"
           }
         />
       ) : (
@@ -171,7 +171,9 @@ export default async function CommunityFeedPage({
   searchParams: Promise<{ tab?: string; category?: string; page?: string }>;
 }) {
   const params = await searchParams;
-  const tabParam = params.tab as FeedFilter | undefined;
+  const rawTab = params.tab;
+  const tabParam: FeedFilter | undefined =
+    rawTab === "my-masjid" ? "my-chapter" : (rawTab as FeedFilter | undefined);
   const activeTab: FeedFilter = TABS.some((t) => t.key === tabParam)
     ? (tabParam as FeedFilter)
     : "for-you";
@@ -191,7 +193,7 @@ export default async function CommunityFeedPage({
               Community Feed
             </h1>
             <p className="mt-2 text-sm text-[#4D5E57]">
-              Peaceful reflections and approved chapter moments across Kashmir.
+              Peaceful reflections and approved Masjid moments across Kashmir.
             </p>
           </div>
           <ButtonLink href="/community/create">

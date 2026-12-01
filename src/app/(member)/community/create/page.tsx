@@ -5,6 +5,11 @@ import { ArrowLeft } from "lucide-react";
 import { requireActiveMember } from "@/lib/auth/session";
 import { getCachedAllActiveChapters } from "@/lib/data/public";
 import { isDevPreviewEnabled, DEV_PREVIEW_CHAPTERS } from "@/lib/data/dev-preview";
+import {
+  evaluateCloudinaryUploadGuard,
+  getVerifiedCloudinaryUsage,
+} from "@/lib/media/cloudinary-usage";
+import { MEDIA_QUOTAS } from "@/lib/media/media-service";
 import { PostComposer } from "@/components/community/PostComposer";
 
 export const metadata: Metadata = {
@@ -14,11 +19,21 @@ export const metadata: Metadata = {
 export default async function CreatePostPage({
   searchParams,
 }: {
-  searchParams: Promise<{ chapter?: string }>;
+  searchParams: Promise<{ chapter?: string; masjid?: string }>;
 }) {
-  await requireActiveMember("/community/create");
+  const session = await requireActiveMember("/community/create");
   const params = await searchParams;
-  const { chapters: liveChapters, hasError } = await getCachedAllActiveChapters();
+  const [{ chapters: liveChapters, hasError }, usageResult] = await Promise.all([
+    getCachedAllActiveChapters(),
+    getVerifiedCloudinaryUsage({ forceRefresh: false }),
+  ]);
+
+  const usageGuard = evaluateCloudinaryUploadGuard({
+    usageResult,
+    operation: "member_pending_upload",
+    actorRole: session.profile.role,
+  });
+
   const usePreview = liveChapters.length === 0 && hasError && isDevPreviewEnabled();
   const chapters = usePreview ? DEV_PREVIEW_CHAPTERS : liveChapters;
   const isPreview = usePreview;
@@ -42,12 +57,21 @@ export default async function CreatePostPage({
             Share a Community Activity
           </h1>
           <p className="mt-2 text-sm text-[#4D5E57] mb-6">
-            Share reflections or approved photographs from your local chapter.
+            Share reflections or approved photographs from your local Masjid.
           </p>
 
           <PostComposer
             chapters={isPreview ? [] : chapters}
-            defaultChapterId={params.chapter ?? ""}
+            defaultChapterId={params.masjid ?? params.chapter ?? ""}
+            mediaUploadBlockedReason={
+              usageGuard.allowed
+                ? null
+                : usageGuard.blockedReason ??
+                  "Cloudinary media telemetry is currently unavailable."
+            }
+            mediaUsageWarning={usageGuard.warningMessage}
+            memberQuotaUsedBytes={session.profile.storage_bytes_used}
+            memberQuotaLimitBytes={MEDIA_QUOTAS.USER_TOTAL_BYTES_QUOTA}
           />
         </div>
       </div>

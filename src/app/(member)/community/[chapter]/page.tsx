@@ -38,7 +38,7 @@ export default async function ChapterCommunityPage({
 
   const isJoined = joinedChapterIds.includes(activeChapter.id);
 
-  let isPendingRequest = false;
+  let pendingRequestId: string | null = null;
   const alreadyInChapterName =
     !isJoined && joinedChapterIds.length > 0
       ? chapters.find((c) => c.id === joinedChapterIds[0])?.name ?? null
@@ -55,16 +55,16 @@ export default async function ChapterCommunityPage({
         .eq("status", "pending")
         .maybeSingle();
       if (reqErr) {
-        console.error("Error checking chapter join request:", reqErr.message);
+        console.error("Error checking Masjid join request:", reqErr.message);
       }
-      isPendingRequest = Boolean(pendingReq);
+      pendingRequestId = (pendingReq?.id as string | undefined) ?? null;
     }
   }
 
   return (
     <div className="py-10 sm:py-14">
       <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 space-y-8">
-        {isPreview && <DevPreviewBanner context="this chapter feed" />}
+        {isPreview && <DevPreviewBanner context="this Masjid feed" />}
         <Link
           href="/community"
           className="inline-flex items-center gap-2 text-xs font-medium text-[#4D5E57] hover:text-[#183D32]"
@@ -90,24 +90,26 @@ export default async function ChapterCommunityPage({
               <ChapterJoinButton
                 chapterId={activeChapter.id}
                 initialJoined={isJoined}
-                isPending={isPendingRequest}
+                isPending={Boolean(pendingRequestId)}
+                pendingRequestId={pendingRequestId}
+                masjidName={activeChapter.name}
                 alreadyInChapterName={alreadyInChapterName}
               />
             ) : (
               <ButtonLink
-                href={`/auth/login?redirectTo=${encodeURIComponent(`/join?chapter=${activeChapter.id}`)}`}
+                href={`/auth/login?redirectTo=${encodeURIComponent(`/join?masjid=${activeChapter.id}`)}`}
                 size="sm"
                 variant="outline"
               >
-                Sign in to Join Chapter
+                Sign in to Join Masjid
               </ButtonLink>
             )}
             <ButtonLink
-              href={`/community/create?chapter=${activeChapter.id}`}
+              href={`/community/create?masjid=${activeChapter.id}`}
               size="sm"
             >
               <PenSquare className="h-4 w-4" />
-              Post in Chapter
+              Post in Masjid Feed
             </ButtonLink>
           </div>
         </div>
@@ -115,10 +117,10 @@ export default async function ChapterCommunityPage({
         {posts.length === 0 ? (
           <EmptyState
             icon={<Users className="h-5 w-5" />}
-            title="No approved posts in this chapter yet"
-            description="Share the first activity or reflection from this Masjid chapter."
+            title="No approved posts for this Masjid yet"
+            description="Share the first activity or reflection from this local Masjid community."
             actionLabel="Create Post"
-            actionHref={`/community/create?chapter=${activeChapter.id}`}
+            actionHref={`/community/create?masjid=${activeChapter.id}`}
           />
         ) : (
           <>

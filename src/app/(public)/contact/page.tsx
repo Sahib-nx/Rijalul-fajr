@@ -6,7 +6,7 @@ import { ContactForm } from "@/components/public/ContactForm";
 export const metadata: Metadata = {
   title: "Contact",
   description:
-    "Reach the Rijāl al-Fajr Kashmir coordination team for general enquiries, safeguarding, or chapter support.",
+    "Reach the Rijāl al-Fajr Kashmir coordination team for general enquiries, safeguarding, or Masjid support.",
 };
 
 export default function ContactPage() {

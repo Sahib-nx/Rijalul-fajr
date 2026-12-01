@@ -1,9 +1,9 @@
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { Calendar, MapPin, ArrowRight } from "lucide-react";
 import type { EventItem } from "@/lib/types/database";
 import { Badge } from "@/components/ui/Badge";
+import { SafeCommunityImage } from "@/components/community/SafeCommunityImage";
 
 export function EventCard({
   event,
@@ -31,12 +31,11 @@ export function EventCard({
       <div className="min-w-0">
         {event.cover_image_url && (
           <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#F3F1E8]">
-            <Image
+            <SafeCommunityImage
               src={event.cover_image_url}
               alt={event.title}
-              fill
               sizes="(max-width: 768px) 100vw, 33vw"
-              unoptimized={event.cover_image_url.startsWith("http")}
+              loading="lazy"
               className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           </div>

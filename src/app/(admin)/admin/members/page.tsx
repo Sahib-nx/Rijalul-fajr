@@ -76,7 +76,7 @@ export default async function AdminMembersPage({
         >
           <option value="">All Roles</option>
           <option value="member">Member</option>
-          <option value="chapter_coordinator">Chapter Coordinator</option>
+          <option value="chapter_coordinator">Masjid Coordinator</option>
           <option value="moderator">Moderator</option>
           <option value="super_admin">Super Admin</option>
         </select>

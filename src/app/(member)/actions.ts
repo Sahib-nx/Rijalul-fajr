@@ -8,11 +8,12 @@ import { requireActiveMember } from "@/lib/auth/session";
 import {
   commentSchema,
   createPostSchema,
+  masjidRegistrationSchema,
   reportSchema,
 } from "@/lib/validations/schemas";
-import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
-import { mediaService } from "@/lib/media/media-service";
-import type { PostCategory, PostImage } from "@/lib/types/database";
+import { KASHMIR_DISTRICTS, normalizeLocationText } from "@/lib/constants/districts";
+import { deleteMemberPostWithMedia } from "@/lib/media/post-moderation-service";
+import type { PostCategory } from "@/lib/types/database";
 
 export async function createPendingPostAction(input: {
   chapterId: string;
@@ -65,7 +66,7 @@ export async function rollbackFailedPostAction(postId: string): Promise<void> {
 
   const { data: post } = await supabase
     .from("posts")
-    .select("id, author_id, status, images:post_images(*)")
+    .select("id, author_id, status")
     .eq("id", postId)
     .single();
 
@@ -73,19 +74,15 @@ export async function rollbackFailedPostAction(postId: string): Promise<void> {
     return;
   }
 
-  const images = (post.images ?? []) as PostImage[];
-  const dbWriter = hasSupabaseServiceRole()
-    ? createSupabaseAdminClient()
-    : supabase;
-  await dbWriter.from("posts").delete().eq("id", postId).eq("author_id", session.userId);
-
-  for (const img of images) {
-    await mediaService.safeDeletePairIfUnreferenced(
-      img.storage_bucket,
-      img.storage_path,
-      img.thumbnail_path
-    );
-  }
+  await deleteMemberPostWithMedia(
+    {
+      postId,
+      actorUserId: session.userId,
+      actorRole: session.profile.role,
+      actorStatus: session.profile.status,
+    },
+    { userSupabase: supabase }
+  );
 }
 
 export async function editOwnPendingPostAction(
@@ -136,35 +133,17 @@ export async function deleteOwnPostAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { data: post } = await supabase
-    .from("posts")
-    .select("id, author_id, images:post_images(*)")
-    .eq("id", postId)
-    .single();
+  const res = await deleteMemberPostWithMedia(
+    {
+      postId,
+      actorUserId: session.userId,
+      actorRole: session.profile.role,
+      actorStatus: session.profile.status,
+    },
+    { userSupabase: supabase }
+  );
 
-  if (!post || post.author_id !== session.userId) {
-    return { error: "Not authorized to delete this post." };
-  }
-
-  const images = (post.images ?? []) as PostImage[];
-  const dbWriter = hasSupabaseServiceRole()
-    ? createSupabaseAdminClient()
-    : supabase;
-  const { error } = await dbWriter
-    .from("posts")
-    .delete()
-    .eq("id", postId)
-    .eq("author_id", session.userId);
-
-  if (error) return { error: error.message };
-
-  for (const img of images) {
-    await mediaService.safeDeletePairIfUnreferenced(
-      img.storage_bucket,
-      img.storage_path,
-      img.thumbnail_path
-    );
-  }
+  if (res.error) return { error: res.error };
 
   revalidatePath("/profile");
   revalidatePath("/community");
@@ -380,6 +359,7 @@ export async function toggleChapterMembershipAction(
     revalidatePath("/community");
     revalidatePath("/settings");
     revalidatePath("/profile");
+    revalidatePath("/masjids");
     revalidatePath("/chapters");
     revalidatePath("/join");
     return { joined: false };
@@ -387,8 +367,197 @@ export async function toggleChapterMembershipAction(
 
   return {
     error:
-      "Joining a chapter requires admin approval. Please submit an application from the Join page.",
+      "Joining a Masjid requires approval. Please submit a request from the Masjid page or Join page.",
   };
+}
+
+function slugifyMasjid(name: string, area: string): string {
+  const base = `${name}-${area}`
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72);
+  return base || `masjid-${Date.now()}`;
+}
+
+export async function submitMasjidRegistrationAction(input: {
+  masjidName: string;
+  area: string;
+  district: string;
+  address?: string;
+  landmark?: string;
+  description?: string;
+  representativeName: string;
+  representativePhone: string;
+  representativeEmail: string;
+  authorizationConfirmed: boolean;
+}): Promise<{ chapterId?: string; error?: string }> {
+  const session = await requireActiveMember("/masjids/register");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return { error: "Backend is not configured." };
+  }
+
+  const parsed = masjidRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      error:
+        parsed.error.issues[0]?.message ??
+        "Please check all required Masjid registration fields.",
+    };
+  }
+
+  const normalizedName = normalizeLocationText(parsed.data.masjidName);
+  const normalizedDistrict = normalizeLocationText(parsed.data.district);
+  const normalizedArea = normalizeLocationText(parsed.data.area);
+
+  // Prevent duplicate pending/approved/suspended Masjid registrations in same district + area
+  const dbReader = hasSupabaseServiceRole()
+    ? createSupabaseAdminClient()
+    : supabase;
+
+  const { data: existingDistrictMasjids } = await dbReader
+    .from("chapters")
+    .select("id, name, area, district, status, slug")
+    .eq("district", parsed.data.district)
+    .neq("status", "rejected")
+    .limit(200);
+
+  const duplicate = (existingDistrictMasjids ?? []).find(
+    (c) =>
+      normalizeLocationText(c.district as string) === normalizedDistrict &&
+      normalizeLocationText(c.area as string) === normalizedArea &&
+      normalizeLocationText(c.name as string) === normalizedName
+  );
+
+  if (duplicate) {
+    return {
+      error:
+        duplicate.status === "pending"
+          ? `A registration for ${parsed.data.masjidName} in ${parsed.data.area} (${parsed.data.district}) is already pending review.`
+          : `${parsed.data.masjidName} in ${parsed.data.area} (${parsed.data.district}) is already registered in the directory.`,
+    };
+  }
+
+  // Generate unique slug
+  const baseSlug = slugifyMasjid(parsed.data.masjidName, parsed.data.area);
+  let finalSlug = baseSlug;
+  const { data: slugRows } = await dbReader
+    .from("chapters")
+    .select("slug")
+    .ilike("slug", `${baseSlug}%`)
+    .limit(50);
+
+  const existingSlugs = new Set(
+    (slugRows ?? []).map((r) => String(r.slug).toLowerCase())
+  );
+  if (existingSlugs.has(finalSlug)) {
+    let suffix = 2;
+    while (existingSlugs.has(`${baseSlug}-${suffix}`) && suffix < 100) {
+      suffix++;
+    }
+    finalSlug = existingSlugs.has(`${baseSlug}-${suffix}`)
+      ? `${baseSlug}-${Date.now().toString(36)}`
+      : `${baseSlug}-${suffix}`;
+  }
+
+  // Insert Masjid listing as strictly 'pending' — cannot self-approve
+  const { data: createdChapter, error: chapErr } = await supabase
+    .from("chapters")
+    .insert({
+      slug: finalSlug,
+      name: parsed.data.masjidName,
+      district: parsed.data.district,
+      area: parsed.data.area,
+      address: parsed.data.address || null,
+      landmark: parsed.data.landmark || null,
+      description: parsed.data.description || "",
+      approved_contact: null,
+      coordinator_id: null,
+      status: "pending",
+      submitted_by: session.userId,
+      reviewed_by: null,
+      reviewed_at: null,
+    })
+    .select("id")
+    .single();
+
+  if (chapErr || !createdChapter) {
+    return {
+      error:
+        chapErr?.code === "23505"
+          ? `A Masjid with this name already exists or is pending review in ${parsed.data.area} (${parsed.data.district}).`
+          : chapErr?.message ?? "Could not submit your Masjid registration.",
+    };
+  }
+
+  const { error: detailsErr } = await supabase
+    .from("masjid_registration_details")
+    .insert({
+      chapter_id: createdChapter.id,
+      submitted_by: session.userId,
+      representative_name: parsed.data.representativeName,
+      representative_phone: parsed.data.representativePhone,
+      representative_email: parsed.data.representativeEmail,
+      authorization_confirmed: true,
+    });
+
+  if (detailsErr) {
+    // Clean up orphaned pending chapter if private rep details insert failed
+    const dbCleaner = hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : supabase;
+    await dbCleaner.from("chapters").delete().eq("id", createdChapter.id);
+    return {
+      error:
+        detailsErr.message ||
+        "Could not save representative details. Please verify the Masjid migration is applied.",
+    };
+  }
+
+  revalidatePath("/admin/masjids");
+  revalidatePath("/admin");
+  revalidatePath("/masjids");
+  revalidatePath("/settings");
+  return { chapterId: createdChapter.id as string };
+}
+
+export async function cancelJoinRequestAction(
+  requestId: string
+): Promise<{ error?: string }> {
+  const session = await requireActiveMember("/settings");
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { error: "Backend not configured." };
+
+  const { data: reqRow } = await supabase
+    .from("join_requests")
+    .select("id, applicant_id, status")
+    .eq("id", requestId)
+    .maybeSingle();
+
+  if (!reqRow || reqRow.applicant_id !== session.userId) {
+    return { error: "Membership request not found." };
+  }
+  if (reqRow.status !== "pending") {
+    return { error: "Only pending membership requests can be cancelled." };
+  }
+
+  const { error } = await supabase
+    .from("join_requests")
+    .delete()
+    .eq("id", requestId)
+    .eq("applicant_id", session.userId)
+    .eq("status", "pending");
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings");
+  revalidatePath("/join");
+  revalidatePath("/masjids");
+  revalidatePath("/admin/masjids");
+  revalidatePath("/admin");
+  return {};
 }
 
 export async function updateProfileSettingsAction(

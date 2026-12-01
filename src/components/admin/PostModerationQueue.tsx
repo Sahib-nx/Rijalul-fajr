@@ -157,6 +157,9 @@ export function PostModerationQueue({
                       {Math.round(img.file_size_bytes / 1024)} KB ·{" "}
                       {img.storage_bucket === "community-media-pending"
                         ? "Private Pending"
+                        : img.storage_provider === "cloudinary" ||
+                          img.storage_bucket === "cloudinary"
+                        ? "Cloudinary Authenticated"
                         : "Public"}
                     </div>
                   </div>

@@ -2,7 +2,7 @@
 
 import React, { useState, useTransition } from "react";
 import { BellRing } from "lucide-react";
-import type { Chapter, EventItem } from "@/lib/types/database";
+import type { Chapter, EventItem, UserRole } from "@/lib/types/database";
 import {
   deleteEventAction,
   deleteEventRegistrationAction,
@@ -53,6 +53,7 @@ export function EventsManager({
   events,
   chapters,
   registrations,
+  currentUserRole,
 }: {
   events: EventItem[];
   chapters: Chapter[];
@@ -66,9 +67,11 @@ export function EventsManager({
     notes: string | null;
     created_at: string;
   }>;
+  currentUserRole?: UserRole;
 }) {
   const { toast } = useToast();
   const [pending, startTransition] = useTransition();
+  const isSuperAdmin = currentUserRole === "super_admin";
 
   const [editingId, setEditingId] = useState("");
   const [title, setTitle] = useState("");
@@ -79,6 +82,12 @@ export function EventsManager({
   const [startsAt, setStartsAt] = useState("");
   const [locationSummary, setLocationSummary] = useState("");
   const [coverImageUrl, setCoverImageUrl] = useState("");
+  const [coverMediaAssetId, setCoverMediaAssetId] = useState("");
+  const [coverUsageWarning, setCoverUsageWarning] = useState<string | null>(
+    null
+  );
+  const [overrideUsageGuard, setOverrideUsageGuard] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
   const [uploadingCover, setUploadingCover] = useState(false);
   const [registrationRequired, setRegistrationRequired] = useState(false);
   const [status, setStatus] = useState<"draft" | "published" | "cancelled">(
@@ -116,6 +125,8 @@ export function EventsManager({
     setStartsAt(toLocalDatetimeValue(ev.starts_at));
     setLocationSummary(ev.location_summary);
     setCoverImageUrl(ev.cover_image_url ?? "");
+    setCoverMediaAssetId(ev.cover_media_asset_id ?? "");
+    setCoverUsageWarning(null);
     setRegistrationRequired(ev.registration_required);
     setStatus(ev.status);
     setReminderDaysBefore(ev.reminder_days_before ?? [5, 1]);
@@ -131,6 +142,10 @@ export function EventsManager({
     setStartsAt("");
     setLocationSummary("");
     setCoverImageUrl("");
+    setCoverMediaAssetId("");
+    setCoverUsageWarning(null);
+    setOverrideUsageGuard(false);
+    setOverrideReason("");
     setRegistrationRequired(false);
     setStatus("published");
     setReminderDaysBefore([5, 1]);
@@ -150,6 +165,7 @@ export function EventsManager({
           startsAt,
           locationSummary,
           coverImageUrl,
+          coverMediaAssetId: coverMediaAssetId || null,
           registrationRequired,
           status,
           reminderDaysBefore,
@@ -160,6 +176,7 @@ export function EventsManager({
         }
         toast({
           title: editingId ? "Event updated" : "Event saved",
+          description: res.warning,
           type: "success",
         });
         resetForm();
@@ -177,25 +194,112 @@ export function EventsManager({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (isSuperAdmin && overrideUsageGuard && overrideReason.trim().length < 10) {
+      toast({
+        title: "Override reason required",
+        description: "Please enter at least 10 characters explaining the usage-guard override.",
+        type: "error",
+      });
+      return;
+    }
+
     setUploadingCover(true);
+    setCoverUsageWarning(null);
     try {
       const optimizedCover = await processCoverImageForUpload(file);
-      const fd = new FormData();
-      fd.append("kind", "event_cover");
-      fd.append("file", optimizedCover);
-      const res = await fetch("/api/admin/curated-upload", {
+
+      // 1. Create durable upload intent + obtain server-signed Cloudinary upload params
+      const signRes = await fetch("/api/media/sign-upload", {
         method: "POST",
-        body: fd,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "event_cover",
+          overrideUsageGuard: isSuperAdmin ? overrideUsageGuard : false,
+          overrideReason:
+            isSuperAdmin && overrideUsageGuard ? overrideReason.trim() : undefined,
+        }),
       });
-      const json = (await res.json().catch(() => ({}))) as {
-        publicUrl?: string;
+      const signJson = (await signRes.json().catch(() => ({}))) as {
+        intentId?: string;
+        usageWarning?: string | null;
+        signedUpload?: {
+          apiKey: string;
+          signature: string;
+          uploadUrl: string;
+          params: {
+            public_id: string;
+            folder: string;
+            type: "upload";
+            overwrite: "false";
+            transformation: string;
+            context: string;
+            timestamp: number;
+          };
+        };
         error?: string;
       };
-      if (!res.ok || !json.publicUrl) {
-        throw new Error(json.error ?? "Cover upload failed.");
+      if (!signRes.ok || !signJson.intentId || !signJson.signedUpload) {
+        throw new Error(
+          signJson.error ?? "Unable to authorise curated Cloudinary upload."
+        );
       }
-      setCoverImageUrl(json.publicUrl);
-      toast({ title: "Event cover uploaded", type: "success" });
+
+      if (signJson.usageWarning) {
+        setCoverUsageWarning(signJson.usageWarning);
+      }
+
+      // 2. Direct browser upload to Cloudinary using signed params only
+      const { signedUpload } = signJson;
+      const cloudFd = new FormData();
+      cloudFd.append("file", optimizedCover);
+      cloudFd.append("api_key", signedUpload.apiKey);
+      cloudFd.append("signature", signedUpload.signature);
+      cloudFd.append("public_id", signedUpload.params.public_id);
+      cloudFd.append("folder", signedUpload.params.folder);
+      cloudFd.append("type", signedUpload.params.type);
+      cloudFd.append("overwrite", signedUpload.params.overwrite);
+      cloudFd.append("transformation", signedUpload.params.transformation);
+      cloudFd.append("context", signedUpload.params.context);
+      cloudFd.append("timestamp", String(signedUpload.params.timestamp));
+
+      const cloudRes = await fetch(signedUpload.uploadUrl, {
+        method: "POST",
+        body: cloudFd,
+      });
+      const cloudJson = (await cloudRes.json().catch(() => ({}))) as {
+        version?: number;
+        signature?: string;
+        error?: { message?: string };
+      };
+      if (!cloudRes.ok || !cloudJson.version || !cloudJson.signature) {
+        throw new Error(
+          cloudJson.error?.message ?? "Direct Cloudinary upload failed."
+        );
+      }
+
+      // 3. Server-side verification & media_assets persistence
+      const confirmRes = await fetch("/api/media/confirm-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intentId: signJson.intentId,
+          version: cloudJson.version,
+          signature: cloudJson.signature,
+        }),
+      });
+      const confirmJson = (await confirmRes.json().catch(() => ({}))) as {
+        asset?: { id: string; secure_url: string };
+        error?: string;
+      };
+      if (!confirmRes.ok || !confirmJson.asset?.id || !confirmJson.asset?.secure_url) {
+        throw new Error(confirmJson.error ?? "Cover upload verification failed.");
+      }
+
+      setCoverImageUrl(confirmJson.asset.secure_url);
+      setCoverMediaAssetId(confirmJson.asset.id);
+      setOverrideUsageGuard(false);
+      setOverrideReason("");
+      toast({ title: "Event cover uploaded & verified", type: "success" });
     } catch (err) {
       toast({
         title: "Cover upload failed",
@@ -246,7 +350,11 @@ export function EventsManager({
           return;
         }
         setConfirmDeleteEvent(null);
-        toast({ title: "Event deleted", type: "success" });
+        toast({
+          title: "Event deleted",
+          description: res.warning,
+          type: "success",
+        });
       } catch {
         setConfirmDeleteEvent(null);
         toast({
@@ -378,7 +486,7 @@ export function EventsManager({
           </div>
 
           <div>
-            <FieldLabel htmlFor="ev-chapter">Organising Chapter</FieldLabel>
+            <FieldLabel htmlFor="ev-chapter">Organising Masjid</FieldLabel>
             <SelectInput
               id="ev-chapter"
               value={chapterId}
@@ -439,14 +547,17 @@ export function EventsManager({
           </div>
         </div>
 
-        <div>
+        <div className="space-y-2">
           <FieldLabel htmlFor="ev-cover">Cover Image URL or Upload (optional)</FieldLabel>
           <div className="flex flex-col sm:flex-row gap-2">
             <TextInput
               id="ev-cover"
               type="url"
               value={coverImageUrl}
-              onChange={(e) => setCoverImageUrl(e.target.value)}
+              onChange={(e) => {
+                setCoverImageUrl(e.target.value);
+                setCoverMediaAssetId("");
+              }}
               placeholder="https://... or upload an image"
             />
             <label className="inline-flex shrink-0 items-center justify-center rounded-xl border border-[#183D32]/25 px-4 py-2 text-xs font-medium text-[#183D32] hover:bg-[#DCE6DE]/40 cursor-pointer">
@@ -459,7 +570,46 @@ export function EventsManager({
                 className="sr-only"
               />
             </label>
+            {coverImageUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCoverImageUrl("");
+                  setCoverMediaAssetId("");
+                }}
+                className="inline-flex shrink-0 items-center justify-center rounded-xl border border-[#183D32]/20 px-3 py-2 text-xs font-medium text-[#4D5E57] hover:bg-[#F3F1E8]"
+              >
+                Clear
+              </button>
+            )}
           </div>
+          {coverUsageWarning && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              {coverUsageWarning}
+            </p>
+          )}
+          {isSuperAdmin && (
+            <div className="rounded-xl border border-[#183D32]/10 bg-[#F3F1E8]/45 p-3 space-y-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#183D32] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={overrideUsageGuard}
+                  onChange={(e) => setOverrideUsageGuard(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-[#183D32]/30"
+                />
+                Override Cloudinary usage guard for urgent event cover (Super Admin only)
+              </label>
+              {overrideUsageGuard && (
+                <TextInput
+                  type="text"
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  placeholder="Required audit reason (min 10 characters)"
+                  maxLength={500}
+                />
+              )}
+            </div>
+          )}
         </div>
 
         <div>

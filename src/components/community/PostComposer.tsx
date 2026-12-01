@@ -35,12 +35,22 @@ interface UploadableImage extends ProcessedUploadImage {
   uploadError?: string;
 }
 
+const DEFAULT_MEMBER_QUOTA_BYTES = 50 * 1024 * 1024;
+
 export function PostComposer({
   chapters,
   defaultChapterId = "",
+  mediaUploadBlockedReason = null,
+  mediaUsageWarning = null,
+  memberQuotaUsedBytes,
+  memberQuotaLimitBytes = DEFAULT_MEMBER_QUOTA_BYTES,
 }: {
   chapters: Chapter[];
   defaultChapterId?: string;
+  mediaUploadBlockedReason?: string | null;
+  mediaUsageWarning?: string | null;
+  memberQuotaUsedBytes?: number;
+  memberQuotaLimitBytes?: number;
 }) {
   const router = useRouter();
   const { toast } = useToast();
@@ -80,11 +90,24 @@ export function PostComposer({
           resolve();
         } else {
           try {
-            const parsed = JSON.parse(xhr.responseText) as { error?: string };
+            const parsed = JSON.parse(xhr.responseText) as {
+              error?: string;
+              code?: string;
+              textOnlyAllowed?: boolean;
+            };
             const err = new Error(
               parsed.error ?? "Image upload failed during submission."
-            ) as Error & { retryable?: boolean };
-            err.retryable = xhr.status >= 500;
+            ) as Error & {
+              retryable?: boolean;
+              code?: string;
+              textOnlyAllowed?: boolean;
+            };
+            const policyBlock =
+              parsed.code === "CLOUDINARY_USAGE_LIMIT_REACHED" ||
+              parsed.code === "CLOUDINARY_TELEMETRY_UNAVAILABLE";
+            err.retryable = !policyBlock && xhr.status >= 500;
+            err.code = parsed.code;
+            err.textOnlyAllowed = parsed.textOnlyAllowed;
             reject(err);
           } catch {
             const err = new Error("Image upload failed during submission.") as Error & {
@@ -187,6 +210,8 @@ export function PostComposer({
       fd.append("displayOrder", String(index));
       fd.append("width", String(img.width));
       fd.append("height", String(img.height));
+      if (img.sha256) fd.append("sha256", img.sha256);
+      if (img.thumbSha256) fd.append("thumbSha256", img.thumbSha256);
       fd.append("main", img.mainBlob, `${index}.webp`);
       fd.append("thumb", img.thumbBlob, `${index}_thumb.webp`);
 
@@ -226,7 +251,7 @@ export function PostComposer({
     setError(null);
 
     if (!chapterId) {
-      setError("Please select an active chapter.");
+      setError("Please select an approved Masjid.");
       return;
     }
     if (content.trim().length < 5) {
@@ -307,7 +332,35 @@ export function PostComposer({
     });
   }
 
+  function handleContinueTextOnly() {
+    if (!draftPostId) return;
+    setImages((prev) => {
+      prev.forEach((img) => {
+        if (img.uploadStatus !== "uploaded") {
+          URL.revokeObjectURL(img.previewUrl);
+        }
+      });
+      return prev.filter((img) => img.uploadStatus === "uploaded");
+    });
+    setError(null);
+    toast({
+      title: "Submitted for moderation",
+      description:
+        "Your post text has been submitted privately until approved by a moderator.",
+      type: "success",
+    });
+    router.push("/profile");
+    router.refresh();
+  }
+
   const hasFailedUploads = images.some((i) => i.uploadStatus === "failed");
+  const hasUploadedPhotos = images.some((i) => i.uploadStatus === "uploaded");
+  const photoUploadPaused = Boolean(mediaUploadBlockedReason);
+  const formattedQuotaUsedMb =
+    typeof memberQuotaUsedBytes === "number"
+      ? (memberQuotaUsedBytes / (1024 * 1024)).toFixed(1)
+      : null;
+  const formattedQuotaLimitMb = (memberQuotaLimitBytes / (1024 * 1024)).toFixed(0);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
@@ -337,6 +390,17 @@ export function PostComposer({
                 <RefreshCw className="h-3.5 w-3.5" />
                 Retry Failed Uploads
               </Button>
+              {!hasUploadedPhotos && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={handleContinueTextOnly}
+                >
+                  Continue as Text-Only Post
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
@@ -354,7 +418,7 @@ export function PostComposer({
       <div className="grid gap-5 sm:grid-cols-2">
         <div>
           <FieldLabel htmlFor="chapterId" required>
-            Local Chapter
+            Local Masjid
           </FieldLabel>
           <SelectInput
             id="chapterId"
@@ -364,11 +428,11 @@ export function PostComposer({
             required
           >
             {chapters.length === 0 ? (
-              <option value="">No active chapters available yet</option>
+              <option value="">No approved Masjids available yet</option>
             ) : (
               chapters.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} — {c.district}
+                  {c.name} — {c.area}, {c.district}
                 </option>
               ))
             )}
@@ -414,39 +478,72 @@ export function PostComposer({
 
       {/* Image Uploader */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <FieldLabel htmlFor="photo-upload">
             Approved Photographs (optional, max 2)
           </FieldLabel>
           <span className="text-xs text-[#4D5E57]">
             {images.length} / 2 selected
+            {formattedQuotaUsedMb !== null
+              ? ` · ${formattedQuotaUsedMb} / ${formattedQuotaLimitMb} MB used`
+              : ""}
           </span>
         </div>
 
-        <label
-          htmlFor="photo-upload"
-          className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#183D32]/20 bg-[#F3F1E8]/55 px-4 py-7 text-center cursor-pointer transition hover:border-[#183D32]/45 hover:bg-[#DCE6DE]/30"
-        >
-          <ImagePlus className="h-6 w-6 text-[#183D32]" />
-          <span className="mt-2 text-sm font-medium text-[#183D32]">
-            {processingImages
-              ? "Compressing & optimizing to WebP..."
-              : "Click to select up to 2 photographs"}
-          </span>
-          <span className="mt-1 text-xs text-[#4D5E57]">
-            JPEG, PNG, or WebP · Max 5 MB per image · Resized to 1600px WebP
-            automatically · No videos
-          </span>
-          <input
-            id="photo-upload"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            disabled={processingImages || images.length >= 2 || submitting}
-            onChange={handleFileSelect}
-            className="sr-only"
-          />
-        </label>
+        {photoUploadPaused ? (
+          <div
+            role="status"
+            className="rounded-2xl border border-[#C6A66A]/45 bg-[#FFF9EC] px-4 py-3.5 text-xs text-[#5E4720] space-y-1"
+          >
+            <p className="font-semibold">
+              Photograph uploads are temporarily paused
+            </p>
+            <p className="leading-relaxed">
+              {mediaUploadBlockedReason} You can still write and submit a
+              text-only reflection or update for moderation below.
+            </p>
+          </div>
+        ) : (
+          <>
+            {mediaUsageWarning && (
+              <div
+                role="status"
+                className="rounded-xl border border-[#C6A66A]/35 bg-[#FFFDF6] px-3.5 py-2 text-xs text-[#5E4720]"
+              >
+                {mediaUsageWarning}
+              </div>
+            )}
+            <label
+              htmlFor="photo-upload"
+              className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#183D32]/20 bg-[#F3F1E8]/55 px-4 py-7 text-center cursor-pointer transition hover:border-[#183D32]/45 hover:bg-[#DCE6DE]/30"
+            >
+              <ImagePlus className="h-6 w-6 text-[#183D32]" />
+              <span className="mt-2 text-sm font-medium text-[#183D32]">
+                {processingImages
+                  ? "Compressing & optimizing to WebP..."
+                  : "Click to select up to 2 photographs"}
+              </span>
+              <span className="mt-1 text-xs text-[#4D5E57]">
+                JPEG, PNG, or WebP · Max 5 MB per image · Resized to 1600px WebP
+                automatically · No videos
+              </span>
+              <input
+                id="photo-upload"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                disabled={
+                  processingImages ||
+                  images.length >= 2 ||
+                  submitting ||
+                  photoUploadPaused
+                }
+                onChange={handleFileSelect}
+                className="sr-only"
+              />
+            </label>
+          </>
+        )}
 
         {images.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -480,7 +577,7 @@ export function PostComposer({
                 )}
                 <div className="px-2 py-1.5 text-[10px] text-[#4D5E57] flex items-center justify-between gap-1">
                   <span className="truncate">
-                    WebP · {Math.round(img.compressedSize / 1024)} KB
+                    WebP · {Math.round(img.mainBlob.size / 1024)} KB
                   </span>
                   {img.uploadStatus === "uploaded" && (
                     <CheckCircle2

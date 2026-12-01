@@ -28,7 +28,7 @@ export default async function AdminEventsPage() {
         </h1>
         <p className="mt-1 text-sm text-[#4D5E57]">
           Schedule, publish, and view private registrations for authorised
-          chapter events.
+          Masjid events.
         </p>
       </div>
 
@@ -36,6 +36,7 @@ export default async function AdminEventsPage() {
         events={events}
         chapters={chapters}
         registrations={registrations}
+        currentUserRole={session.profile.role}
       />
     </div>
   );

@@ -61,10 +61,22 @@ async function AdminOverviewContent() {
       icon: <Users className="h-4.5 w-4.5" />,
     },
     {
-      label: "Active / Total Chapters",
+      label: "Approved / Total Masjids",
       value: `${metrics.activeChapters} / ${metrics.totalChapters}`,
-      href: "/admin/chapters",
+      href: "/admin/masjids",
       icon: <MapPin className="h-4.5 w-4.5" />,
+    },
+    {
+      label: "Pending Masjid Registrations",
+      value: metrics.pendingMasjids,
+      href: "/admin/masjids#registrations",
+      icon: <MapPin className="h-4.5 w-4.5" />,
+    },
+    {
+      label: "Total Masjid Memberships",
+      value: metrics.totalMasjidMemberships,
+      href: "/admin/masjids#members",
+      icon: <Users className="h-4.5 w-4.5" />,
     },
     {
       label: "Pending Posts",
@@ -79,9 +91,9 @@ async function AdminOverviewContent() {
       icon: <Calendar className="h-4.5 w-4.5" />,
     },
     {
-      label: "Pending Join Requests",
+      label: "Pending Join Masjid Requests",
       value: metrics.pendingJoinRequests,
-      href: "/admin/chapters",
+      href: "/admin/masjids#requests",
       icon: <UserPlus className="h-4.5 w-4.5" />,
     },
     {

@@ -52,7 +52,7 @@ function resolveWorkflowRoutes(workflow, postId) {
     members: ["/admin/members"],
     all: [
       "/",
-      "/chapters",
+      "/masjids",
       "/events",
       "/gallery",
       "/resources",

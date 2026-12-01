@@ -10,7 +10,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes: MetadataRoute.Sitemap = [
     "",
     "/about",
-    "/chapters",
+    "/masjids",
     "/events",
     "/gallery",
     "/resources",
@@ -41,7 +41,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ]);
 
   const chapterEntries: MetadataRoute.Sitemap = (chapters ?? []).map((c) => ({
-    url: `${baseUrl}/chapters/${c.slug}`,
+    url: `${baseUrl}/masjids/${c.slug}`,
     lastModified: c.updated_at ? new Date(c.updated_at as string) : new Date(),
     changeFrequency: "weekly",
     priority: 0.7,

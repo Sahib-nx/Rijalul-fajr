@@ -21,12 +21,12 @@ export async function submitJoinRequestAction(
   const session = await getSessionContext();
   if (!session) {
     return {
-      error: "Please sign in first before submitting a chapter or join application.",
+      error: "Please sign in first before submitting a Masjid membership application.",
     };
   }
   if (session.profile.status !== "active") {
     return {
-      error: "Your account must be active to submit a chapter or join application.",
+      error: "Your account must be active to submit a Masjid application.",
     };
   }
 
@@ -82,31 +82,45 @@ export async function submitJoinRequestAction(
     if ((anyMembership ?? []).length > 0) {
       return {
         error:
-          "You are already a member of a chapter. You may join only one chapter at a time — leave your current chapter in Profile or Settings before applying to another.",
+          "You are already a member of a Masjid. You may belong to only one Masjid at a time — leave your current Masjid in Profile or Settings before applying to another.",
       };
     }
 
     if ((anyPendingGeneral ?? []).length > 0) {
       return {
         error:
-          "You already have a pending chapter membership request. Check its status in Settings.",
+          "You already have a pending Masjid membership request. Check or cancel it in Settings.",
       };
     }
   }
 
   if (parsed.data.chapterId) {
-    const { data: existingPending } = await supabase
-      .from("join_requests")
-      .select("id")
-      .eq("applicant_id", session.userId)
-      .eq("chapter_id", parsed.data.chapterId)
-      .eq("status", "pending")
-      .maybeSingle();
+    const [{ data: targetMasjid }, { data: existingPending }] = await Promise.all([
+      supabase
+        .from("chapters")
+        .select("id, status")
+        .eq("id", parsed.data.chapterId)
+        .maybeSingle(),
+      supabase
+        .from("join_requests")
+        .select("id")
+        .eq("applicant_id", session.userId)
+        .eq("chapter_id", parsed.data.chapterId)
+        .eq("status", "pending")
+        .maybeSingle(),
+    ]);
+
+    if (!targetMasjid || targetMasjid.status !== "active") {
+      return {
+        error:
+          "This Masjid is not currently approved or accepting new membership requests.",
+      };
+    }
 
     if (existingPending) {
       return {
         error:
-          "You already have a pending application for this chapter. You can check its status in Settings.",
+          "You already have a pending request for this Masjid. You can check or cancel it in Settings.",
       };
     }
   }
@@ -134,6 +148,8 @@ export async function submitJoinRequestAction(
 
   revalidatePath("/settings");
   revalidatePath("/join");
+  revalidatePath("/masjids");
+  revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
   revalidatePath("/admin");
 
@@ -239,6 +255,6 @@ export async function registerForEventAction(
 
   return {
     success:
-      "Your registration has been recorded. Please look out for chapter updates.",
+      "Your registration has been recorded. Please look out for Masjid updates.",
   };
 }

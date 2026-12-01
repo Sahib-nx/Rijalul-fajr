@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { SafeCommunityImage } from "@/components/community/SafeCommunityImage";
 import { X, ChevronLeft, ChevronRight, Calendar, MapPin } from "lucide-react";
 import type { GalleryPhotoItem } from "@/lib/data/public";
 import { POST_CATEGORY_LABELS } from "@/lib/constants/post-categories";
@@ -49,13 +49,11 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
             onClick={() => setSelectedIndex(idx)}
             className="group relative aspect-square overflow-hidden rounded-2xl border border-[#183D32]/12 bg-white text-left shadow-xs transition hover:-translate-y-0.5 hover:border-[#C6A66A]/65 cursor-pointer"
           >
-            <Image
+            <SafeCommunityImage
               src={photo.thumbnailUrl}
               alt={photo.chapter ? `${photo.chapter.name} activity` : "Approved community photograph"}
-              fill
               sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
               loading="lazy"
-              unoptimized={photo.thumbnailUrl.startsWith("http")}
               className="object-cover transition-transform duration-300 group-hover:scale-105"
             />
             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent p-3 text-white opacity-95">
@@ -128,12 +126,11 @@ export function GalleryGrid({ photos }: { photos: GalleryPhotoItem[] }) {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative h-[58vh] w-full bg-black">
-              <Image
+              <SafeCommunityImage
                 src={activePhoto.fullUrl}
                 alt="Approved community photograph"
-                fill
                 sizes="(max-width: 1024px) 100vw, 896px"
-                unoptimized={activePhoto.fullUrl.startsWith("http")}
+                variant="dark"
                 className="object-contain"
               />
             </div>

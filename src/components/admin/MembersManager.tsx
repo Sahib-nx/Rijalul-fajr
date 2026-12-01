@@ -122,12 +122,16 @@ export function MembersManager({
             className="rounded-lg border border-[#183D32]/20 bg-white px-2.5 py-1.5 text-xs"
           >
             <option value="member">Member</option>
-            <option value="chapter_coordinator">Chapter Coordinator</option>
+            <option value="chapter_coordinator">Masjid Coordinator</option>
             <option value="moderator">Moderator</option>
             <option value="super_admin">Super Admin</option>
           </select>
         ) : (
-          <Badge tone="sage">{m.role.replace("_", " ")}</Badge>
+          <Badge tone="sage">
+            {m.role === "chapter_coordinator"
+              ? "Masjid coordinator"
+              : m.role.replace("_", " ")}
+          </Badge>
         );
       },
     },

@@ -40,13 +40,18 @@ export const metadata: Metadata = {
   },
   description:
     "A community-driven initiative across the Kashmir Valley encouraging children, youth, and adults to build a lasting connection with the Masjid and congregational Fajr prayer.",
+  icons: {
+    icon: [{ url: "/images/rijal-al-fajr-logo.png", type: "image/png" }],
+    shortcut: "/images/rijal-al-fajr-logo.png",
+    apple: "/images/rijal-al-fajr-logo.png",
+  },
   openGraph: {
     type: "website",
     locale: "en_IN",
     siteName: "Rijāl al-Fajr Kashmir",
     title: "Rijāl al-Fajr Kashmir — Returning Hearts to the Masjid at Dawn",
     description:
-      "Connecting local Masjid chapters across the Kashmir Valley around congregational Fajr prayer, youth mentorship, and family participation.",
+      "Connecting local Masjids across the Kashmir Valley around congregational Fajr prayer, youth mentorship, and family participation.",
     images: [
       {
         url: "/images/hero-kashmir-dawn.jpg",
