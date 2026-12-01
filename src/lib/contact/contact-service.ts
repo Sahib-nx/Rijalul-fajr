@@ -21,6 +21,10 @@ import {
   sendTransactionalEmail,
   type SmtpTransportLike,
 } from "@/lib/email/mailer";
+import {
+  extractRequestOriginHeaders,
+  type RequestOriginHeaders,
+} from "@/lib/site-url";
 import type {
   AccountStatus,
   ContactMessage,
@@ -40,6 +44,7 @@ export interface ContactServiceDeps {
   fetchImpl?: typeof fetch;
   smtpCreateTransport?: (options: Record<string, unknown>) => SmtpTransportLike;
   env?: Partial<Record<string, string | undefined>>;
+  requestHeaders?: Headers | RequestOriginHeaders | null;
   now?: () => Date;
 }
 
@@ -267,7 +272,8 @@ async function deliverAdminNotificationEmail(
   deps?: ContactServiceDeps
 ): Promise<{ status: "sent" | "failed"; error?: string; messageId?: string }> {
   const env = deps?.env ?? process.env;
-  const cfg = readContactEmailConfig(env);
+  const reqHeaders = extractRequestOriginHeaders(deps?.requestHeaders);
+  const cfg = readContactEmailConfig(env, reqHeaders);
   const nowIso = (deps?.now?.() ?? new Date()).toISOString();
 
   if (!cfg) {

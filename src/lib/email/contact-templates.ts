@@ -1,3 +1,8 @@
+import {
+  isLoopbackHostname,
+  isProductionEnvironment,
+} from "@/lib/site-url";
+
 /**
  * Escapes HTML metacharacters so user-submitted content can never inject markup
  * or scripts into transactional HTML emails.
@@ -43,11 +48,17 @@ function renderMultilineHtml(text: string): string {
   return escapeHtml(text.trim()).replace(/\r?\n/g, "<br />");
 }
 
-function resolveSafeSiteOrigin(rawSiteUrl?: string | null): string | null {
+function resolveSafeSiteOrigin(
+  rawSiteUrl?: string | null,
+  disallowLoopback = isProductionEnvironment()
+): string | null {
   if (!rawSiteUrl) return null;
   try {
     const parsed = new URL(rawSiteUrl.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    if (disallowLoopback && isLoopbackHostname(parsed.hostname)) {
       return null;
     }
     return parsed.origin;

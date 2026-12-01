@@ -192,7 +192,7 @@ export async function submitContactMessageAction(
       formStartedAt: formData.get("formStartedAt")?.toString() ?? "",
       clientIp,
     },
-    { userSupabase: supabase }
+    { userSupabase: supabase, requestHeaders: reqHeaders }
   );
 
   if (result.error) {

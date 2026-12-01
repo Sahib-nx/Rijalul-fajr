@@ -185,7 +185,8 @@ revoke select, update, delete on table public.contact_messages from anon;
 revoke all on table public.contact_message_replies from anon;
 revoke all on table public.contact_rate_limits from public, anon, authenticated;
 
--- Authenticated role needs table-level SELECT/INSERT for RLS-gated admin inbox & replies
+-- Authenticated role needs table-level privileges for RLS-gated submit, inbox & replies
+grant insert on table public.contact_messages to anon, authenticated;
 grant select, update on table public.contact_messages to authenticated;
 grant select, insert on table public.contact_message_replies to authenticated;
 

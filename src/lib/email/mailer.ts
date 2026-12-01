@@ -1,5 +1,9 @@
 import nodemailer, { type TransportOptions } from "nodemailer";
 import { sanitizeHeaderText } from "@/lib/email/contact-templates";
+import {
+  resolveSiteOrigin,
+  type RequestOriginHeaders,
+} from "@/lib/site-url";
 
 export type EmailProviderKind = "gmail_smtp" | "smtp" | "resend";
 
@@ -284,7 +288,8 @@ export function getContactEmailConfigStatus(
 }
 
 export function readContactEmailConfig(
-  envOverride?: Partial<Record<string, string | undefined>>
+  envOverride?: Partial<Record<string, string | undefined>>,
+  requestHeaders?: Headers | RequestOriginHeaders | null
 ): EmailEnvConfig | null {
   const env = envOverride ?? process.env;
   const status = getContactEmailConfigStatus(env);
@@ -293,7 +298,7 @@ export function readContactEmailConfig(
   }
 
   const adminEmails = resolveConfiguredAdminEmails(env);
-  const siteUrl = env.NEXT_PUBLIC_SITE_URL?.trim() || null;
+  const siteUrl = resolveSiteOrigin({ env, requestHeaders });
 
   if (status.provider === "gmail_smtp") {
     return {

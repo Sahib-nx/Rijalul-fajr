@@ -11,6 +11,7 @@ import {
   Mail,
   HardDrive,
 } from "lucide-react";
+import { getSessionContext } from "@/lib/auth/session";
 import { getAdminOverviewMetrics } from "@/lib/data/admin";
 
 export const metadata: Metadata = {
@@ -42,7 +43,13 @@ function AdminOverviewSkeleton() {
 }
 
 async function AdminOverviewContent() {
-  const { metrics, recentLogs } = await getAdminOverviewMetrics();
+  const [{ metrics, recentLogs }, session] = await Promise.all([
+    getAdminOverviewMetrics(),
+    getSessionContext(),
+  ]);
+  const canManageContactInbox =
+    session?.profile.role === "moderator" ||
+    session?.profile.role === "super_admin";
 
   const usedMb = (metrics.storageBytesUsed / (1024 * 1024)).toFixed(2);
   const capMb = (metrics.storageCapBytes / (1024 * 1024)).toFixed(0);
@@ -103,12 +110,16 @@ async function AdminOverviewContent() {
       href: "/admin/reports",
       icon: <Flag className="h-4.5 w-4.5" />,
     },
-    {
-      label: "Unread Contact Messages",
-      value: metrics.unreadContactMessages,
-      href: "/admin/messages",
-      icon: <Mail className="h-4.5 w-4.5" />,
-    },
+    ...(canManageContactInbox
+      ? [
+          {
+            label: "Unread Contact Messages",
+            value: metrics.unreadContactMessages,
+            href: "/admin/messages",
+            icon: <Mail className="h-4.5 w-4.5" />,
+          },
+        ]
+      : []),
   ];
 
   return (

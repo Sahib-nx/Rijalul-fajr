@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
+import { headers } from "next/headers";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
@@ -2339,7 +2340,10 @@ export async function retryContactAdminNotificationAction(
     ["moderator", "super_admin"],
     "/admin/messages"
   );
-  const supabase = await createSupabaseServerClient();
+  const [supabase, reqHeaders] = await Promise.all([
+    createSupabaseServerClient(),
+    headers(),
+  ]);
   if (!supabase) return { error: "Backend not configured." };
 
   const res = await retryContactAdminEmailService(
@@ -2350,7 +2354,7 @@ export async function retryContactAdminNotificationAction(
       actorRole: session.profile.role,
       actorStatus: session.profile.status,
     },
-    { userSupabase: supabase }
+    { userSupabase: supabase, requestHeaders: reqHeaders }
   );
 
   revalidatePath("/admin/messages");

@@ -1115,6 +1115,287 @@ async function runTests() {
     "Resend must warn explicitly against @gmail.com From address"
   );
 
+  // -------------------------------------------------------------------------
+  // Test 9: Production site URL resolution (never emits localhost in prod)
+  // -------------------------------------------------------------------------
+  const siteUrlMod = loadTsModule("src/lib/site-url.ts", supabaseStubs);
+
+  // Production with accidental localhost NEXT_PUBLIC_SITE_URL -> uses Vercel prod URL
+  assert.equal(
+    siteUrlMod.resolveSiteOrigin({
+      env: {
+        NODE_ENV: "production",
+        VERCEL: "1",
+        VERCEL_ENV: "production",
+        NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+        VERCEL_PROJECT_PRODUCTION_URL: "rijal-al-fajr.vercel.app",
+      },
+    }),
+    "https://rijal-al-fajr.vercel.app"
+  );
+
+  // Production with no site env -> uses safe forwarded request host header
+  assert.equal(
+    siteUrlMod.resolveSiteOrigin({
+      env: { NODE_ENV: "production", VERCEL: "1" },
+      requestHeaders: {
+        xForwardedHost: "www.rijalalfajr.org",
+        xForwardedProto: "https",
+      },
+    }),
+    "https://www.rijalalfajr.org"
+  );
+
+  // Production rejects CRLF host header injection and never falls back to localhost
+  assert.equal(
+    siteUrlMod.resolveSiteOrigin({
+      env: {
+        NODE_ENV: "production",
+        VERCEL: "1",
+        NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+      },
+      requestHeaders: {
+        xForwardedHost: "evil.org\r\nBcc:victim@example.com",
+        host: "localhost:3000",
+      },
+    }),
+    null
+  );
+
+  // Local development allows http://localhost:3000 cleanly
+  assert.equal(
+    siteUrlMod.resolveSiteOrigin({
+      env: {
+        NODE_ENV: "development",
+        NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+      },
+    }),
+    "http://localhost:3000"
+  );
+
+  // End-to-end submission under VERCEL production with accidental localhost NEXT_PUBLIC_SITE_URL
+  smtpCalls.length = 0;
+  const prodEmailSubmit = await contactService.submitContactMessageService(
+    {
+      senderName: "Tariq Production Test",
+      email: "prod.visitor@example.com",
+      district: "Budgam",
+      subject: "Production link check",
+      message: "Checking that admin email links point to production domain, not localhost.",
+      idempotencyKey: "eeeeeeee-1111-4111-8111-111111111115",
+      formStartedAt: String(Date.now() - 3000),
+      clientIp: "203.0.113.99",
+    },
+    {
+      adminSupabase: adminDb,
+      smtpCreateTransport: mockSmtpFactory,
+      requestHeaders: {
+        xForwardedHost: "rijalalfajr-kashmir.org",
+        xForwardedProto: "https",
+      },
+      env: {
+        ...gmailEnv,
+        NODE_ENV: "production",
+        VERCEL: "1",
+        VERCEL_ENV: "production",
+        NEXT_PUBLIC_SITE_URL: "http://localhost:3000",
+      },
+    }
+  );
+  assert(prodEmailSubmit.success && prodEmailSubmit.referenceId);
+  assert.equal(smtpCalls.length, 1);
+  assert(
+    smtpCalls[0].mailOptions.html.includes(
+      `https://rijalalfajr-kashmir.org/admin/messages?id=${prodEmailSubmit.referenceId}`
+    ),
+    "Production email HTML must link to live domain"
+  );
+  assert(
+    !/https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(
+      smtpCalls[0].mailOptions.html
+    ),
+    "Production email HTML must NEVER contain localhost URLs"
+  );
+  assert(
+    !/https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(
+      smtpCalls[0].mailOptions.text
+    ),
+    "Production email plain text must NEVER contain localhost URLs"
+  );
+
+  // -------------------------------------------------------------------------
+  // Test 10: Multi-admin shared inbox & PostgreSQL RLS without service_role
+  // -------------------------------------------------------------------------
+  const MODERATOR_2_ID = "10000000-0000-4000-8000-000000000006";
+  const SUPER_ADMIN_2_ID = "10000000-0000-4000-8000-000000000007";
+  for (const [id, email, name, role] of [
+    [MODERATOR_2_ID, "mod2@example.org", "Farooq Moderator 2", "moderator"],
+    [SUPER_ADMIN_2_ID, "admin2@example.org", "Sana SuperAdmin 2", "super_admin"],
+  ]) {
+    await db.query(`insert into auth.users (id, email) values ($1, $2)`, [
+      id,
+      email,
+    ]);
+    await db.query(
+      `insert into public.profiles (id, display_name, role, status) values ($1, $2, $3, 'active')
+       on conflict (id) do update set display_name = excluded.display_name, role = excluded.role, status = 'active'`,
+      [id, name, role]
+    );
+  }
+
+  // New submission should notify ALL 4 active moderators & super_admins (1 row each, no dupes)
+  const sharedSubmit = await contactService.submitContactMessageService(
+    {
+      senderName: "Nadia Mir",
+      email: "nadia.mir@example.com",
+      district: "Pulwama",
+      subject: "Shared inbox verification",
+      message: "Testing that all active moderators and super admins share one inbox.",
+      idempotencyKey: "ffffffff-1111-4111-8111-111111111116",
+      formStartedAt: String(Date.now() - 3000),
+      clientIp: "203.0.113.100",
+    },
+    {
+      adminSupabase: adminDb,
+      smtpCreateTransport: mockSmtpFactory,
+      env: gmailEnv,
+    }
+  );
+  assert(sharedSubmit.success && sharedSubmit.referenceId);
+
+  const sharedNotifs = await db.query(
+    `select recipient_id, link_url from public.notifications where reference_key = $1 order by recipient_id`,
+    [`contact_message:${sharedSubmit.referenceId}`]
+  );
+  assert.deepEqual(
+    sharedNotifs.rows.map((r) => r.recipient_id).sort(),
+    [MODERATOR_ID, SUPER_ADMIN_ID, MODERATOR_2_ID, SUPER_ADMIN_2_ID].sort()
+  );
+  assert(
+    sharedNotifs.rows.every(
+      (r) =>
+        r.link_url === `/admin/messages?id=${sharedSubmit.referenceId}` &&
+        !r.link_url.includes("localhost")
+    )
+  );
+
+  // Build an RLS-enforced client bound to a specific authenticated user JWT (no service_role!)
+  function createRlsUserSupabaseClient(actorUserId) {
+    const rlsDb = {
+      async query(sql, params = []) {
+        await db.exec("begin");
+        try {
+          await db.exec("set local role authenticated");
+          await db.query(
+            "select set_config('request.jwt.claim.sub', $1, true)",
+            [actorUserId]
+          );
+          const res = await db.query(sql, params);
+          await db.exec("commit");
+          return res;
+        } catch (err) {
+          await db.exec("rollback");
+          throw err;
+        }
+      },
+    };
+    return createPgSupabaseClient(rlsDb);
+  }
+
+  const rlsMod2Client = createRlsUserSupabaseClient(MODERATOR_2_ID);
+  const rlsSuperAdmin2Client = createRlsUserSupabaseClient(SUPER_ADMIN_2_ID);
+  const rlsCoordinatorClient = createRlsUserSupabaseClient(COORDINATOR_ID);
+
+  // Coordinator cannot read/update even directly against RLS
+  const coordRead = await rlsCoordinatorClient
+    .from("contact_messages")
+    .select("id")
+    .eq("id", sharedSubmit.referenceId);
+  assert.equal((coordRead.data ?? []).length, 0);
+
+  // Moderator 2 (NOT original email recipient) marks read via RLS (adminSupabase: null)
+  const mod2Actor = {
+    actorUserId: MODERATOR_2_ID,
+    actorDisplayName: "Farooq Moderator 2",
+    actorRole: "moderator",
+    actorStatus: "active",
+  };
+  const mod2MarkRead = await contactService.toggleContactMessageReadService(
+    { messageId: sharedSubmit.referenceId, isRead: true },
+    mod2Actor,
+    { adminSupabase: null, userSupabase: rlsMod2Client }
+  );
+  assert.equal(mod2MarkRead.error, undefined);
+  assert.equal(mod2MarkRead.message.is_read, true);
+  assert.equal(mod2MarkRead.message.read_by, MODERATOR_2_ID);
+
+  // Moderator 2 replies via RLS (adminSupabase: null)
+  const mod2Reply = await contactService.sendContactReplyService(
+    {
+      messageId: sharedSubmit.referenceId,
+      subject: "Shared inbox verification",
+      body: "Initial response from Moderator 2.",
+    },
+    mod2Actor,
+    {
+      adminSupabase: null,
+      userSupabase: rlsMod2Client,
+      smtpCreateTransport: mockSmtpFactory,
+      env: gmailEnv,
+    }
+  );
+  assert.equal(mod2Reply.error, undefined);
+  assert.equal(mod2Reply.reply?.admin_id, MODERATOR_2_ID);
+
+  // Super Admin 2 sees Moderator 2's reply & read state via RLS and sends a follow-up reply
+  const sa2SeeMsg = await rlsSuperAdmin2Client
+    .from("contact_messages")
+    .select("*")
+    .eq("id", sharedSubmit.referenceId)
+    .single();
+  assert.equal(sa2SeeMsg.data.reply_status, "replied");
+  assert.equal(sa2SeeMsg.data.reply_count, 1);
+  assert.equal(sa2SeeMsg.data.replied_by, MODERATOR_2_ID);
+
+  const sa2Actor = {
+    actorUserId: SUPER_ADMIN_2_ID,
+    actorDisplayName: "Sana SuperAdmin 2",
+    actorRole: "super_admin",
+    actorStatus: "active",
+  };
+  const sa2Reply = await contactService.sendContactReplyService(
+    {
+      messageId: sharedSubmit.referenceId,
+      subject: "Shared inbox verification",
+      body: "Follow-up response from Super Admin 2.",
+    },
+    sa2Actor,
+    {
+      adminSupabase: null,
+      userSupabase: rlsSuperAdmin2Client,
+      smtpCreateTransport: mockSmtpFactory,
+      env: gmailEnv,
+    }
+  );
+  assert.equal(sa2Reply.error, undefined);
+  assert.equal(sa2Reply.reply?.admin_id, SUPER_ADMIN_2_ID);
+
+  // Moderator 1 queries reply history via RLS and sees BOTH Moderator 2 and Super Admin 2 replies
+  const rlsMod1Client = createRlsUserSupabaseClient(MODERATOR_ID);
+  const sharedHistory = await rlsMod1Client
+    .from("contact_message_replies")
+    .select("*")
+    .eq("contact_message_id", sharedSubmit.referenceId)
+    .order("created_at", { ascending: true });
+  assert.equal(sharedHistory.error, null);
+  assert.deepEqual(
+    sharedHistory.data.map((r) => [r.admin_id, r.delivery_status]),
+    [
+      [MODERATOR_2_ID, "sent"],
+      [SUPER_ADMIN_2_ID, "sent"],
+    ]
+  );
+
   console.log(
     JSON.stringify(
       {
@@ -1131,6 +1412,8 @@ async function runTests() {
           readUnreadToggleAndAuditLogs: "PASS",
           secretRedaction: "PASS",
           gmailSmtpAndResendWebmailGuard: "PASS",
+          productionSiteUrlAndNoLocalhostInProd: "PASS",
+          multiAdminSharedInboxUnderRls: "PASS",
         },
       },
       null,

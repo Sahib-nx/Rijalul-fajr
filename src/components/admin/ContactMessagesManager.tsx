@@ -85,6 +85,7 @@ export function ContactMessagesManager({
     initialMessages[0]?.id ||
     null;
 
+  const [prevSelectedParam, setPrevSelectedParam] = useState(initialSelectedId);
   const [selectedId, setSelectedId] = useState<string | null>(defaultSelected);
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -92,6 +93,17 @@ export function ContactMessagesManager({
     const initialMsg = initialMessages.find((m) => m.id === defaultSelected);
     return initialMsg ? formatReplySubject(initialMsg.subject) : "";
   });
+
+  if (prevSelectedParam !== initialSelectedId) {
+    setPrevSelectedParam(initialSelectedId);
+    const matched = initialSelectedId
+      ? messages.find((m) => m.id === initialSelectedId)
+      : undefined;
+    if (matched) {
+      setSelectedId(matched.id);
+      setReplySubject(formatReplySubject(matched.subject));
+    }
+  }
   const [replyBody, setReplyBody] = useState("");
   const [replyError, setReplyError] = useState<string | null>(null);
   const [pendingAction, startTransition] = useTransition();
@@ -586,6 +598,9 @@ export function ContactMessagesManager({
                       <span className="font-mono text-[11px] text-[#7C5F2A]">
                         {selectedMessage.id.slice(0, 8).toUpperCase()}
                       </span>
+                      {selectedMessage.is_read && selectedMessage.read_by_name
+                        ? ` · Read by ${selectedMessage.read_by_name}`
+                        : ""}
                     </p>
                   </div>
                 </div>
