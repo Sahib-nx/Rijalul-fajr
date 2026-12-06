@@ -2,6 +2,10 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
+import {
+  dispatchPendingPushOutbox,
+  pollPendingExpoReceipts,
+} from "@/lib/push/expo-push-service";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +13,7 @@ function isAuthorizedCronRequest(request: Request): {
   ok: boolean;
   configured: boolean;
 } {
-  const secret = process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET?.trim();
   if (!secret) {
     return { ok: false, configured: false };
   }
@@ -29,9 +33,9 @@ function isAuthorizedCronRequest(request: Request): {
 }
 
 /**
- * Daily fallback cron endpoint (for Vercel Cron when Supabase pg_cron is not
- * enabled). Permanently deletes notifications, broadcast notifications, and
- * broadcast read receipts older than 5 days regardless of read status.
+ * Scheduled maintenance & push recovery cron endpoint.
+ * Executes notification 5-day retention cleanup, due event reminder dispatch,
+ * pending/failed push delivery retries, Expo receipt polling, and outbox pruning.
  */
 export async function GET(request: Request) {
   const auth = isAuthorizedCronRequest(request);
@@ -57,40 +61,64 @@ export async function GET(request: Request) {
     admin.rpc("dispatch_due_event_reminders"),
   ]);
 
-  if (!rpc.error) {
-    return NextResponse.json({
+  const [pushDispatch, pushReceipts, outboxPrune] = await Promise.all([
+    dispatchPendingPushOutbox({ maxBatches: 5, batchSize: 25 }),
+    pollPendingExpoReceipts({ limit: 150 }),
+    admin.rpc("prune_push_delivery_outbox", { p_keep_days: 14 }),
+  ]);
+
+  const errors: string[] = [];
+  if (rpc.error) {
+    errors.push(`prune_old_read_notifications: ${rpc.error.message}`);
+  }
+  if (remindersRpc.error) {
+    errors.push(`dispatch_due_event_reminders: ${remindersRpc.error.message}`);
+  }
+  if (pushDispatch.dbErrors.length > 0) {
+    errors.push(...pushDispatch.dbErrors);
+  }
+  if (pushReceipts.dbErrors.length > 0) {
+    errors.push(...pushReceipts.dbErrors);
+  }
+  if (outboxPrune.error) {
+    errors.push(`prune_push_delivery_outbox: ${outboxPrune.error.message}`);
+  }
+
+  if (errors.length > 0) {
+    return NextResponse.json(
+      {
+        ok: false,
+        retentionDays: 5,
+        errors,
+        result: rpc.data ?? null,
+        remindersSent:
+          !remindersRpc.error && typeof remindersRpc.data === "number"
+            ? remindersRpc.data
+            : 0,
+        pushDispatch,
+        pushReceipts,
+        outboxPruned:
+          !outboxPrune.error && typeof outboxPrune.data === "number"
+            ? outboxPrune.data
+            : 0,
+      },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  return NextResponse.json(
+    {
       ok: true,
       retentionDays: 5,
       mode: "rpc",
       result: rpc.data,
       remindersSent:
-        !remindersRpc.error && typeof remindersRpc.data === "number"
-          ? remindersRpc.data
-          : 0,
-    });
-  }
-
-  // Fallback before migration 0010 is applied: delete >5d individual notifications
-  const cutoffIso = new Date(
-    Date.now() - 5 * 24 * 60 * 60 * 1000
-  ).toISOString();
-
-  const { error: notifErr } = await admin
-    .from("notifications")
-    .delete()
-    .lt("created_at", cutoffIso);
-
-  if (notifErr) {
-    return NextResponse.json(
-      { error: `Cleanup failed: ${notifErr.message}` },
-      { status: 500 }
-    );
-  }
-
-  return NextResponse.json({
-    ok: true,
-    retentionDays: 5,
-    mode: "fallback_notifications_only",
-    cutoffIso,
-  });
+        typeof remindersRpc.data === "number" ? remindersRpc.data : 0,
+      pushDispatch,
+      pushReceipts,
+      outboxPruned:
+        typeof outboxPrune.data === "number" ? outboxPrune.data : 0,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

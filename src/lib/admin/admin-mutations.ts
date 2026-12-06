@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { moderatePostWithMedia } from "@/lib/media/post-moderation-service";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type {
   AccountStatus,
   JoinRequestStatus,
@@ -70,6 +71,7 @@ async function sendNotifications(params: {
     for (let i = 0; i < rows.length; i += chunkSize) {
       await admin.from("notifications").insert(rows.slice(i, i + chunkSize));
     }
+    schedulePushOutboxFlush();
   } catch (err) {
     console.error("Failed to dispatch admin notifications:", err);
   }
@@ -96,6 +98,9 @@ async function sendBroadcastNotification(
       link_url: params.linkUrl ?? null,
       created_by: params.createdBy,
     });
+    if (!error) {
+      schedulePushOutboxFlush();
+    }
     return !error;
   } catch {
     return false;
@@ -311,6 +316,7 @@ export async function reviewMasjidRegistrationAdminService(
       body,
       link_url: linkUrl,
     });
+    schedulePushOutboxFlush();
   }
 
   await writeModerationLog(actor.supabase, {
@@ -500,6 +506,7 @@ export async function reviewJoinRequestAdminService(
       body,
       link_url: linkUrl,
     });
+    schedulePushOutboxFlush();
   }
 
   await writeModerationLog(actor.supabase, {
@@ -526,6 +533,12 @@ export async function toggleChapterStatusAdminService(
 
   const targetStatus = input.status === "inactive" ? "suspended" : input.status;
 
+  const { data: chapterInfo } = await actor.supabase
+    .from("chapters")
+    .select("name, slug, coordinator_id, status")
+    .eq("id", input.chapterId)
+    .maybeSingle();
+
   const { error } = await actor.supabase
     .from("chapters")
     .update({
@@ -543,6 +556,29 @@ export async function toggleChapterStatusAdminService(
     targetTable: "chapters",
     targetId: input.chapterId,
   });
+
+  if (
+    chapterInfo?.coordinator_id &&
+    chapterInfo.coordinator_id !== actor.userId &&
+    chapterInfo.status !== targetStatus
+  ) {
+    await sendNotifications({
+      recipientIds: [chapterInfo.coordinator_id as string],
+      type: "system",
+      title:
+        targetStatus === "active"
+          ? `Masjid reactivated: ${chapterInfo.name as string}`
+          : `Masjid status updated: ${chapterInfo.name as string}`,
+      body:
+        targetStatus === "active"
+          ? "Your Masjid chapter has been reactivated by administrators."
+          : "Your Masjid chapter has been temporarily suspended by administrators.",
+      linkUrl:
+        targetStatus === "active" && chapterInfo.slug
+          ? `/chapters/${chapterInfo.slug as string}`
+          : "/notifications",
+    });
+  }
 
   return {};
 }
@@ -742,6 +778,7 @@ export async function moderatePostAdminService(
           : "Your post was removed following moderation review. Please review our community and safeguarding guidelines.",
       link_url: input.decision === "approved" ? "/community" : "/profile",
     });
+    schedulePushOutboxFlush();
   }
 
   if (!(input.decision === "approved" && modRes.approvedViaRpc)) {
@@ -792,15 +829,33 @@ export async function resolveReportAdminService(
         };
       }
     } else if (report.target_type === "comment" && report.comment_id) {
-      const { error: commentErr } = await actor.supabase
+      const { data: removedComment, error: commentErr } = await actor.supabase
         .from("comments")
         .update({ status: "removed" })
-        .eq("id", report.comment_id);
+        .eq("id", report.comment_id)
+        .select("author_id, post_id")
+        .maybeSingle();
       if (commentErr) {
         return {
           error: `Could not remove reported comment: ${commentErr.message}`,
           statusCode: 400,
         };
+      }
+      if (
+        removedComment?.author_id &&
+        removedComment.author_id !== actor.userId
+      ) {
+        await sendNotifications({
+          recipientIds: [removedComment.author_id as string],
+          type: "post_rejected",
+          title: "Your community comment was removed",
+          body: input.resolutionNote?.trim()
+            ? `Moderator note: ${input.resolutionNote.trim()}`
+            : "Your comment was removed following a community report review.",
+          linkUrl: removedComment.post_id
+            ? `/community/post/${removedComment.post_id as string}`
+            : "/community",
+        });
       }
     }
   }

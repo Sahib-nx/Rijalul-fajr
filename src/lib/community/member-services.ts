@@ -8,6 +8,7 @@ import {
   masjidRegistrationSchema,
 } from "@/lib/validations/schemas";
 import { normalizeLocationText } from "@/lib/constants/districts";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type { CommentItem } from "@/lib/types/database";
 
 export async function createCommentService(
@@ -69,6 +70,7 @@ export async function createCommentService(
         body: `${input.authorDisplayName} commented on your post.`,
         link_url: `/community/post/${parsed.data.postId}`,
       });
+      schedulePushOutboxFlush();
     }
   }
 

@@ -13,6 +13,9 @@
     "android": {
       "package": "org.rijalalfajr.kashmir",
       "versionCode": 1,
+      "permissions": [
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0E3B2E",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -30,6 +33,12 @@
       "expo-image",
       "expo-sharing",
       [
+        "expo-notifications",
+        {
+          "color": "#183D32"
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Allow Rijāl al-Fajr Kashmir to select community photographs."
@@ -39,6 +48,17 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "76d947c5-6f7d-4f36-b4c3-fc72b602aae1"
+      }
+    },
+    "owner": "sahibbb123"
   }
 }

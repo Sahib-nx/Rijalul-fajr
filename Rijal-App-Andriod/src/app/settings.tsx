@@ -42,6 +42,7 @@ import type {
 } from "@/lib/islamic-time";
 import { profileUpdateSchema } from "@/lib/validations";
 import { useAuth } from "@/providers/AuthProvider";
+import { usePushNotifications } from "@/providers/PushNotificationProvider";
 import { type ThemeMode, useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/providers/ToastProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
@@ -86,6 +87,12 @@ export default function SettingsScreen() {
     setPrayerMethod,
   } = useTheme();
   const { profile, isAuthenticated, signOut } = useAuth();
+  const {
+    status: pushStatus,
+    isSyncing: pushSyncing,
+    syncPushRegistration,
+    openSystemSettings,
+  } = usePushNotifications();
   const { showToast } = useToast();
   const router = useRouter();
 
@@ -416,6 +423,61 @@ export default function SettingsScreen() {
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
             thumbColor="#FFFFFF"
           />
+        </View>
+
+        <View style={[styles.switchRow, { borderTopColor: colors.border }]}>
+          <Bell size={18} color={colors.primary} />
+          <View style={styles.switchCopy}>
+            <Text
+              style={[
+                styles.switchTitle,
+                { color: colors.textPrimary, fontFamily: FONT_FAMILIES.bodyBold },
+              ]}
+            >
+              Android Push Notifications
+            </Text>
+            <Text
+              style={[
+                styles.switchSub,
+                { color: colors.textMuted, fontFamily: FONT_FAMILIES.body },
+              ]}
+            >
+              {!isAuthenticated
+                ? "Sign in to register this device for push alerts"
+                : pushStatus === "granted"
+                ? "Active for all comments, reactions, events, and notices"
+                : pushStatus === "denied"
+                ? "Notification permission denied on this device"
+                : pushStatus === "expo_go"
+                ? "Available on installed Android APK / EAS build"
+                : pushStatus === "simulator"
+                ? "Requires a physical Android device"
+                : "Enable push delivery when the app is closed"}
+            </Text>
+          </View>
+          {isAuthenticated && (
+            <Button
+              title={
+                pushStatus === "denied"
+                  ? "System Settings"
+                  : pushStatus === "granted"
+                  ? "Refresh"
+                  : "Enable"
+              }
+              size="sm"
+              variant={pushStatus === "granted" ? "secondary" : "primary"}
+              loading={pushSyncing}
+              onPress={() => {
+                if (pushStatus === "denied") {
+                  void openSystemSettings();
+                } else {
+                  void syncPushRegistration({ forcePrompt: true }).then(() => {
+                    showToast("Push notification status refreshed.", "info");
+                  });
+                }
+              }}
+            />
+          )}
         </View>
       </GlassCard>
 

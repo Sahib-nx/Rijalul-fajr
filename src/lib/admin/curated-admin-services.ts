@@ -11,6 +11,7 @@ import {
   deleteCuratedEvent,
   upsertCuratedEvent,
 } from "@/lib/media/curated-media-service";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type { AdminActor, AdminMutationResult } from "@/lib/admin/admin-mutations";
 import type { NotificationType, UserRole } from "@/lib/types/database";
 
@@ -77,6 +78,7 @@ async function sendDirectNotifications(params: {
     for (let i = 0; i < rows.length; i += chunkSize) {
       await admin.from("notifications").insert(rows.slice(i, i + chunkSize));
     }
+    schedulePushOutboxFlush();
   } catch (err) {
     console.error("Failed to dispatch admin notifications:", err);
   }
@@ -103,6 +105,9 @@ async function sendBroadcast(
       link_url: params.linkUrl ?? null,
       created_by: params.createdBy,
     });
+    if (!error) {
+      schedulePushOutboxFlush();
+    }
     return !error;
   } catch {
     return false;
@@ -157,6 +162,7 @@ async function notifyEventLifecycle(
     chapterId?: string | null;
     actorId: string;
     mode: "published" | "updated" | "cancelled";
+    overrideLinkUrl?: string;
   }
 ) {
   if (!hasSupabaseServiceRole()) return;
@@ -185,7 +191,7 @@ async function notifyEventLifecycle(
     if (params.mode === "published") {
       const title = `New event: ${params.title}`;
       const body = `${formattedDate} · ${params.locationSummary}${chapterLabel}`;
-      const linkUrl = `/events/${params.slug}`;
+      const linkUrl = params.overrideLinkUrl ?? `/events/${params.slug}`;
 
       const broadcasted = await sendBroadcast(supabase, {
         chapterId: null,
@@ -221,7 +227,7 @@ async function notifyEventLifecycle(
         params.mode === "cancelled"
           ? `Scheduled for ${formattedDate} at ${params.locationSummary}${chapterLabel} has been cancelled.`
           : `Updated details: ${formattedDate} · ${params.locationSummary}${chapterLabel}.`;
-      const linkUrl = `/events/${params.slug}`;
+      const linkUrl = params.overrideLinkUrl ?? `/events/${params.slug}`;
 
       const broadcasted = await sendBroadcast(supabase, {
         chapterId: params.chapterId ?? null,
@@ -568,6 +574,12 @@ export async function deleteEventAdminService(
   ]);
   if (denied) return denied;
 
+  const { data: evBeforeDelete } = await actor.supabase
+    .from("events")
+    .select("id, slug, title, starts_at, location_summary, chapter_id, status")
+    .eq("id", eventId)
+    .maybeSingle();
+
   const res = await deleteCuratedEvent(
     {
       eventId,
@@ -586,6 +598,24 @@ export async function deleteEventAdminService(
     targetTable: "events",
     targetId: eventId,
   });
+
+  if (
+    evBeforeDelete &&
+    evBeforeDelete.status === "published" &&
+    new Date(evBeforeDelete.starts_at as string).getTime() > Date.now()
+  ) {
+    await notifyEventLifecycle(actor.supabase, {
+      eventId: evBeforeDelete.id as string,
+      slug: evBeforeDelete.slug as string,
+      title: evBeforeDelete.title as string,
+      startsAt: evBeforeDelete.starts_at as string,
+      locationSummary: evBeforeDelete.location_summary as string,
+      chapterId: (evBeforeDelete.chapter_id as string | null) ?? null,
+      actorId: actor.userId,
+      mode: "cancelled",
+      overrideLinkUrl: "/events",
+    });
+  }
 
   return { data: res.warning ? { warning: res.warning } : undefined };
 }

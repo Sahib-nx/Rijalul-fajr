@@ -47,6 +47,17 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const beforeSignOutHooks = new Set<() => Promise<void> | void>();
+
+export function registerBeforeSignOutHook(
+  hook: () => Promise<void> | void
+): () => void {
+  beforeSignOutHooks.add(hook);
+  return () => {
+    beforeSignOutHooks.delete(hook);
+  };
+}
+
 async function fetchProfileForUser(userId: string): Promise<Profile | null> {
   const { data, error } = await supabase
     .from("profiles")
@@ -213,6 +224,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    await Promise.allSettled(
+      [...beforeSignOutHooks].map((hook) => Promise.resolve(hook()))
+    );
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);

@@ -13,6 +13,7 @@ import {
   submitMasjidRegistrationService,
 } from "@/lib/community/member-services";
 import { deleteMemberPostWithMedia } from "@/lib/media/post-moderation-service";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type { PostCategory } from "@/lib/types/database";
 
 export async function createPendingPostAction(input: {
@@ -224,6 +225,7 @@ export async function toggleReactionAction(
     return { error: "Unable to record appreciation right now." };
   }
 
+  schedulePushOutboxFlush();
   revalidatePath("/community");
   return { reacted: true, reactionType: normalizedType };
 }

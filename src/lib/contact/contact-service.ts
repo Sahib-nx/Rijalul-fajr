@@ -25,6 +25,7 @@ import {
   extractRequestOriginHeaders,
   type RequestOriginHeaders,
 } from "@/lib/site-url";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type {
   AccountStatus,
   ContactMessage,
@@ -220,6 +221,7 @@ async function dispatchContactAdminNotifications(
   });
 
   if (!upsertErr) {
+    schedulePushOutboxFlush();
     return { createdCount: rows.length };
   }
 
@@ -247,6 +249,7 @@ async function dispatchContactAdminNotifications(
       }));
     if (pendingRows.length > 0) {
       await adminDb.from("notifications").insert(pendingRows);
+      schedulePushOutboxFlush();
     }
     return { createdCount: pendingRows.length };
   }

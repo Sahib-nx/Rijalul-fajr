@@ -39,6 +39,7 @@ export type NotificationType =
   | "post_approved"
   | "post_rejected"
   | "new_comment"
+  | "post_reaction"
   | "chapter_announcement"
   | "event_update"
   | "contact_message"

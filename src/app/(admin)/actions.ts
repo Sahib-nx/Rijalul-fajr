@@ -32,6 +32,7 @@ import {
   sendContactReplyService,
   toggleContactMessageReadService,
 } from "@/lib/contact/contact-service";
+import { schedulePushOutboxFlush } from "@/lib/push/expo-push-service";
 import type {
   AccountStatus,
   ContactMessageReply,
@@ -86,6 +87,7 @@ async function sendNotifications(params: {
     for (let i = 0; i < rows.length; i += chunkSize) {
       await admin.from("notifications").insert(rows.slice(i, i + chunkSize));
     }
+    schedulePushOutboxFlush();
   } catch (err) {
     console.error("Failed to dispatch notifications:", err);
   }
@@ -112,6 +114,9 @@ async function sendBroadcastNotification(params: {
       link_url: params.linkUrl ?? null,
       created_by: params.createdBy,
     });
+    if (!error) {
+      schedulePushOutboxFlush();
+    }
     return !error;
   } catch {
     return false;
@@ -166,6 +171,7 @@ async function notifyEventLifecycle(params: {
   chapterId?: string | null;
   actorId: string;
   mode: "published" | "updated" | "cancelled";
+  overrideLinkUrl?: string;
 }) {
   if (!hasSupabaseServiceRole()) return;
   try {
@@ -193,7 +199,7 @@ async function notifyEventLifecycle(params: {
     if (params.mode === "published") {
       const title = `New event: ${params.title}`;
       const body = `${formattedDate} · ${params.locationSummary}${chapterLabel}`;
-      const linkUrl = `/events/${params.slug}`;
+      const linkUrl = params.overrideLinkUrl ?? `/events/${params.slug}`;
 
       const broadcasted = await sendBroadcastNotification({
         chapterId: null,
@@ -231,7 +237,7 @@ async function notifyEventLifecycle(params: {
         params.mode === "cancelled"
           ? `Scheduled for ${formattedDate} at ${params.locationSummary}${chapterLabel} has been cancelled.`
           : `Updated details: ${formattedDate} · ${params.locationSummary}${chapterLabel}.`;
-      const linkUrl = `/events/${params.slug}`;
+      const linkUrl = params.overrideLinkUrl ?? `/events/${params.slug}`;
 
       const broadcasted = await sendBroadcastNotification({
         chapterId: params.chapterId ?? null,
@@ -1380,6 +1386,12 @@ export async function deleteEventAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
+  const { data: evBeforeDelete } = await supabase
+    .from("events")
+    .select("id, slug, title, starts_at, location_summary, chapter_id, status")
+    .eq("id", eventId)
+    .maybeSingle();
+
   const res = await deleteCuratedEvent(
     {
       eventId,
@@ -1399,8 +1411,27 @@ export async function deleteEventAction(
     targetId: eventId,
   });
 
+  if (
+    evBeforeDelete &&
+    evBeforeDelete.status === "published" &&
+    new Date(evBeforeDelete.starts_at as string).getTime() > Date.now()
+  ) {
+    await notifyEventLifecycle({
+      eventId: evBeforeDelete.id as string,
+      slug: evBeforeDelete.slug as string,
+      title: evBeforeDelete.title as string,
+      startsAt: evBeforeDelete.starts_at as string,
+      locationSummary: evBeforeDelete.location_summary as string,
+      chapterId: (evBeforeDelete.chapter_id as string | null) ?? null,
+      actorId: session.userId,
+      mode: "cancelled",
+      overrideLinkUrl: "/events",
+    });
+  }
+
   revalidatePath("/admin/events");
   revalidatePath("/events");
+  revalidatePath("/notifications");
   revalidatePath("/");
   updateTag("events");
   updateTag("public-highlights");

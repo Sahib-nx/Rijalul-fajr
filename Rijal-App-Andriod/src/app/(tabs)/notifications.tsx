@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckCheck,
   CheckCircle2,
+  Heart,
   Info,
   Megaphone,
   MessageCircle,
@@ -30,47 +31,12 @@ import {
   useUnreadNotificationCount,
 } from "@/hooks/useSupabaseQueries";
 import { formatRelativeTime, getErrorMessage } from "@/lib/format";
+import { resolveAppRoute } from "@/lib/notification-routing";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/providers/ToastProvider";
 import { FONT_FAMILIES, SPACING } from "@/theme/tokens";
 import type { NotificationItem } from "@/types/database";
-
-function resolveAppRoute(linkUrl: string | null): string | null {
-  if (!linkUrl) return null;
-  if (linkUrl.startsWith("/community/post/")) {
-    return `/post/${linkUrl.replace("/community/post/", "")}`;
-  }
-  if (linkUrl.startsWith("/post/")) return linkUrl;
-  if (linkUrl.startsWith("/events")) return linkUrl;
-  if (linkUrl.startsWith("/masjids")) return linkUrl;
-  if (linkUrl.startsWith("/chapters/")) {
-    return `/masjids/${linkUrl.replace("/chapters/", "")}`;
-  }
-  if (linkUrl.startsWith("/community")) return "/(tabs)/community";
-  if (linkUrl.startsWith("/profile")) return "/(tabs)/profile";
-  if (linkUrl.startsWith("/settings")) return "/settings";
-  if (linkUrl.startsWith("/gallery")) return "/gallery";
-  if (linkUrl.startsWith("/join")) return "/join";
-  if (linkUrl.startsWith("/admin/posts")) return "/admin/posts";
-  if (
-    linkUrl.startsWith("/admin/masjids") ||
-    linkUrl.startsWith("/admin/chapters")
-  ) {
-    return "/admin/masjids";
-  }
-  if (linkUrl.startsWith("/admin/events")) return "/admin/events";
-  if (linkUrl.startsWith("/admin/resources")) return "/admin/resources";
-  if (linkUrl.startsWith("/admin/messages")) return "/admin/messages";
-  if (linkUrl.startsWith("/admin/reports")) return "/admin/reports";
-  if (linkUrl.startsWith("/admin/members")) return "/admin/members";
-  if (linkUrl.startsWith("/admin")) return "/admin";
-  if (linkUrl.startsWith("/salah-tracker")) return "/salah-tracker";
-  if (linkUrl.startsWith("/contact")) return "/contact";
-  if (linkUrl.startsWith("/about")) return "/about";
-  if (linkUrl.startsWith("/resources")) return "/resources";
-  return null;
-}
 
 function isSameLocalDay(iso: string, ref: Date): boolean {
   const dt = new Date(iso);
@@ -140,6 +106,8 @@ export default function NotificationsScreen() {
         return <TriangleAlert size={18} color={isUnread ? colors.textInverse : colors.danger} />;
       case "new_comment":
         return <MessageCircle size={18} color={color} />;
+      case "post_reaction":
+        return <Heart size={18} color={color} />;
       case "chapter_announcement":
         return <Megaphone size={18} color={color} />;
       case "event_update":

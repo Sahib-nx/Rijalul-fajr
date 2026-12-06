@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { nudgeBackendPushFlush } from "@/lib/push-notifications";
 import { supabase } from "@/lib/supabase";
 import type {
   Chapter,
@@ -503,6 +504,7 @@ export async function toggleReactionDirect(
   }
 
   await setLocalReactionChoice(postId, params.reactionType);
+  void nudgeBackendPushFlush();
   return { reacted: true, reactionType: params.reactionType };
 }
 

@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { supabase } from "@/lib/supabase";
 import { AuthProvider } from "@/providers/AuthProvider";
+import { PushNotificationProvider } from "@/providers/PushNotificationProvider";
 import { ThemeProvider, useTheme } from "@/providers/ThemeProvider";
 import { ToastProvider, useToast } from "@/providers/ToastProvider";
 
@@ -148,7 +149,9 @@ export default function RootLayout() {
         <ThemeProvider>
           <ToastProvider>
             <AuthProvider>
-              <DeepLinkAndNavigationShell />
+              <PushNotificationProvider>
+                <DeepLinkAndNavigationShell />
+              </PushNotificationProvider>
             </AuthProvider>
           </ToastProvider>
         </ThemeProvider>
