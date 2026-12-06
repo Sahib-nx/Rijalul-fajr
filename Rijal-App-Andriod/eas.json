@@ -4,12 +4,15 @@
   },
   "build": {
     "development": {
+      "environment": "development",
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "channel": "development"
     },
     "preview": {
       "distribution": "internal",
       "environment": "preview",
+      "channel": "preview",
       "android": {
         "buildType": "apk"
       }
@@ -17,6 +20,7 @@
     "production": {
       "distribution": "internal",
       "environment": "production",
+      "channel": "production",
       "android": {
         "buildType": "apk"
       }

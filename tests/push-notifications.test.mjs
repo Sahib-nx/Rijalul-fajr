@@ -420,6 +420,7 @@ describe("Push notification core reliability suite (mocked Supabase double)", ()
     const res = await dispatchPendingPushOutboxWithDeps({
       admin: db.admin,
       fetchImpl: fetchMock,
+      now: () => Date.parse("2026-12-06T06:00:00.000Z"),
     });
 
     assert.equal(res.delivered, 1);
@@ -599,6 +600,7 @@ describe("Push notification core reliability suite (mocked Supabase double)", ()
 
     const res = await dispatchPendingPushOutboxWithDeps({
       admin: db.admin,
+      now: () => Date.parse("2026-12-06T06:00:00.000Z"),
       fetchImpl: async () =>
         new Response(
           JSON.stringify({
@@ -636,6 +638,7 @@ describe("Push notification core reliability suite (mocked Supabase double)", ()
 
     const res = await dispatchPendingPushOutboxWithDeps({
       admin: db.admin,
+      now: () => Date.parse("2026-12-06T06:00:00.000Z"),
       fetchImpl: async () =>
         new Response(
           JSON.stringify({
@@ -1438,8 +1441,16 @@ describe("Push notification core reliability suite (mocked Supabase double)", ()
     };
 
     const [workerA, workerB] = await Promise.all([
-      dispatchPendingPushOutboxWithDeps({ admin: db.admin, fetchImpl: fetchMock }),
-      dispatchPendingPushOutboxWithDeps({ admin: db.admin, fetchImpl: fetchMock }),
+      dispatchPendingPushOutboxWithDeps({
+        admin: db.admin,
+        fetchImpl: fetchMock,
+        now: () => Date.parse("2026-12-06T06:00:00.000Z"),
+      }),
+      dispatchPendingPushOutboxWithDeps({
+        admin: db.admin,
+        fetchImpl: fetchMock,
+        now: () => Date.parse("2026-12-06T06:00:00.000Z"),
+      }),
     ]);
 
     assert.equal(workerA.targetsSent + workerB.targetsSent, 1);

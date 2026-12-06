@@ -14,6 +14,7 @@ import { Stack, useRouter } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { supabase } from "@/lib/supabase";
+import { useOtaUpdateBackgroundSync } from "@/lib/ota-updates";
 import { AuthProvider } from "@/providers/AuthProvider";
 import { PushNotificationProvider } from "@/providers/PushNotificationProvider";
 import { ThemeProvider, useTheme } from "@/providers/ThemeProvider";
@@ -36,6 +37,8 @@ function DeepLinkAndNavigationShell() {
   const router = useRouter();
   const url = Linking.useURL();
   const handledUrlRef = useRef<string | null>(null);
+
+  useOtaUpdateBackgroundSync();
 
   useEffect(() => {
     if (!url || handledUrlRef.current === url) return;

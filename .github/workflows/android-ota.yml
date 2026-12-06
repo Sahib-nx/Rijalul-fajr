@@ -1,0 +1,224 @@
+name: Android OTA Updates (EAS Update)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Rijal-App-Andriod/**"
+      - ".github/workflows/android-ota.yml"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "Rijal-App-Andriod/**"
+      - ".github/workflows/android-ota.yml"
+
+  workflow_dispatch:
+    inputs:
+      target_channel:
+        description: "Target EAS Update channel (production requires environment approval)"
+        required: true
+        type: choice
+        default: preview
+        options:
+          - preview
+          - production
+      update_message:
+        description: "Optional human-readable release note for this OTA update"
+        required: false
+        type: string
+
+concurrency:
+  group: android-ota-${{ github.ref }}-${{ github.event.inputs.target_channel || 'preview' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.target_channel != 'production' }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Android TypeScript, Lint & Bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Rijal-App-Andriod
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Rijal-App-Andriod/package-lock.json
+
+      - name: Ensure Firebase google-services.json matches native fingerprint
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f "./google-services.json" ]; then
+            if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > ./google-services.json
+            else
+              echo "::error::Missing Rijal-App-Andriod/google-services.json and ANDROID_GOOGLE_SERVICES_JSON secret. Both are needed so runtime fingerprint matches APK builds."
+              exit 1
+            fi
+          fi
+
+      - name: Install Android dependencies from lockfile
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Android ESLint
+        run: npx eslint .
+
+      - name: Run push notification reliability tests
+        working-directory: .
+        run: node --test tests/push-notifications.test.mjs
+
+      - name: Verify Expo public configuration and runtime fingerprint
+        env:
+          EXPO_NO_TELEMETRY: "1"
+        run: |
+          npx expo config --type public > /dev/null
+          FINGERPRINT=$(node -e "const fp = require('@expo/fingerprint'); fp.createFingerprintAsync('.').then(r => console.log(r.hash))")
+          echo "Computed Android runtime fingerprint: $FINGERPRINT"
+
+      - name: Verify Metro/Hermes Android bundle export
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co' }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key' }}
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || 'https://rijalul-fajr-tau.vercel.app' }}
+        run: npx expo export --platform android --clear
+
+  publish-staging:
+    name: Publish OTA Update to Staging (preview)
+    needs: validate
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.target_channel == 'preview')
+    runs-on: ubuntu-latest
+    environment: preview
+    defaults:
+      run:
+        working-directory: Rijal-App-Andriod
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Rijal-App-Andriod/package-lock.json
+
+      - name: Restore google-services.json for staging fingerprint parity
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f "./google-services.json" ]; then
+            if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > ./google-services.json
+            else
+              echo "::error::Missing google-services.json and ANDROID_GOOGLE_SERVICES_JSON secret."
+              exit 1
+            fi
+          fi
+
+      - name: Install Android dependencies from lockfile
+        run: npm ci
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish OTA update to preview channel
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          INPUT_UPDATE_MESSAGE: ${{ github.event.inputs.update_message }}
+        run: |
+          MSG="$INPUT_UPDATE_MESSAGE"
+          if [ -z "$MSG" ]; then
+            MSG="Staging OTA (${GITHUB_SHA::7})"
+          fi
+          npx --yes eas-cli update \
+            --channel preview \
+            --environment preview \
+            --platform android \
+            --message "$MSG" \
+            --non-interactive
+
+  publish-production:
+    name: Publish OTA Update to Production (Approval Required)
+    needs: validate
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.inputs.target_channel == 'production'
+    runs-on: ubuntu-latest
+    # Configure Required Reviewers on GitHub Environment "production" so every
+    # production OTA update requires explicit human approval before publishing.
+    environment: production
+    defaults:
+      run:
+        working-directory: Rijal-App-Andriod
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Rijal-App-Andriod/package-lock.json
+
+      - name: Restore google-services.json for production fingerprint parity
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f "./google-services.json" ]; then
+            if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > ./google-services.json
+            else
+              echo "::error::Missing google-services.json and ANDROID_GOOGLE_SERVICES_JSON secret."
+              exit 1
+            fi
+          fi
+
+      - name: Install Android dependencies from lockfile
+        run: npm ci
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish OTA update to production channel
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          INPUT_UPDATE_MESSAGE: ${{ github.event.inputs.update_message }}
+        run: |
+          MSG="$INPUT_UPDATE_MESSAGE"
+          if [ -z "$MSG" ]; then
+            MSG="Production OTA (${GITHUB_SHA::7})"
+          fi
+          npx --yes eas-cli update \
+            --channel production \
+            --environment production \
+            --platform android \
+            --message "$MSG" \
+            --non-interactive

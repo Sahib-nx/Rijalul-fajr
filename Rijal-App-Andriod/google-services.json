@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "612711106258",
+    "project_id": "rijal-al-fajr-kashmir",
+    "storage_bucket": "rijal-al-fajr-kashmir.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:612711106258:android:60031ac3021deff39b8f0b",
+        "android_client_info": {
+          "package_name": "org.rijalalfajr.kashmir"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBmOfsZjuSaG5w1wi5q9gaX7rcEJel8qmM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
