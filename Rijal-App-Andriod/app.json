@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Rijāl al-Fajr Kashmir",
+    "slug": "rijal-al-fajr-kashmir",
+    "scheme": "rijalalfajr",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "org.rijalalfajr.kashmir",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#0E3B2E",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-image",
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Rijāl al-Fajr Kashmir to select community photographs."
+        }
+      ],
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

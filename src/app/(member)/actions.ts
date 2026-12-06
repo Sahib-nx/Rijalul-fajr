@@ -2,16 +2,16 @@
 
 import { revalidatePath, updateTag } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { requireActiveMember } from "@/lib/auth/session";
 import {
-  commentSchema,
   createPostSchema,
-  masjidRegistrationSchema,
   reportSchema,
 } from "@/lib/validations/schemas";
-import { KASHMIR_DISTRICTS, normalizeLocationText } from "@/lib/constants/districts";
+import { KASHMIR_DISTRICTS } from "@/lib/constants/districts";
+import {
+  createCommentService,
+  submitMasjidRegistrationService,
+} from "@/lib/community/member-services";
 import { deleteMemberPostWithMedia } from "@/lib/media/post-moderation-service";
 import type { PostCategory } from "@/lib/types/database";
 
@@ -153,37 +153,79 @@ export async function deleteOwnPostAction(
   return {};
 }
 
+const VALID_REACTION_TYPES = new Set([
+  "heart",
+  "dua",
+  "mashaallah",
+  "subhanallah",
+  "ameen",
+]);
+
 export async function toggleReactionAction(
-  postId: string
-): Promise<{ reacted?: boolean; error?: string }> {
+  postId: string,
+  reactionType: string = "heart"
+): Promise<{ reacted?: boolean; reactionType?: string | null; error?: string }> {
   const session = await requireActiveMember("/community");
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { data: existing } = await supabase
+  const normalizedType = VALID_REACTION_TYPES.has(reactionType)
+    ? reactionType
+    : "heart";
+
+  let existingRes = await supabase
     .from("reactions")
-    .select("id")
+    .select("id, reaction_type")
     .eq("post_id", postId)
     .eq("profile_id", session.userId)
     .maybeSingle();
 
-  if (existing) {
-    await supabase.from("reactions").delete().eq("id", existing.id);
-    revalidatePath("/community");
-    return { reacted: false };
+  if (existingRes.error) {
+    existingRes = (await supabase
+      .from("reactions")
+      .select("id")
+      .eq("post_id", postId)
+      .eq("profile_id", session.userId)
+      .maybeSingle()) as typeof existingRes;
   }
 
-  const { error } = await supabase.from("reactions").insert({
+  const existing = existingRes.data as {
+    id: string;
+    reaction_type?: string | null;
+  } | null;
+
+  if (existing) {
+    await supabase.from("reactions").delete().eq("id", existing.id);
+    if (!existing.reaction_type || existing.reaction_type === normalizedType) {
+      revalidatePath("/community");
+      return { reacted: false, reactionType: null };
+    }
+  }
+
+  let { error } = await supabase.from("reactions").insert({
     post_id: postId,
     profile_id: session.userId,
+    reaction_type: normalizedType,
   });
+
+  if (
+    error &&
+    (error.message?.toLowerCase().includes("reaction_type") ||
+      error.code === "PGRST204" ||
+      error.code === "42703")
+  ) {
+    ({ error } = await supabase.from("reactions").insert({
+      post_id: postId,
+      profile_id: session.userId,
+    }));
+  }
 
   if (error) {
     return { error: "Unable to record appreciation right now." };
   }
 
   revalidatePath("/community");
-  return { reacted: true };
+  return { reacted: true, reactionType: normalizedType };
 }
 
 export async function addCommentAction(
@@ -194,40 +236,18 @@ export async function addCommentAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const parsed = commentSchema.safeParse({ postId, content });
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Invalid comment." };
-  }
+  const res = await createCommentService(
+    {
+      postId,
+      content,
+      authorId: session.userId,
+      authorDisplayName: session.profile.display_name,
+    },
+    { userSupabase: supabase }
+  );
 
-  const { error } = await supabase.from("comments").insert({
-    post_id: parsed.data.postId,
-    author_id: session.userId,
-    content: parsed.data.content,
-    status: "approved",
-  });
-
-  if (error) {
-    return { error: "Unable to post comment right now." };
-  }
-
-  // Notify post author when someone else comments
-  if (hasSupabaseServiceRole()) {
-    const admin = createSupabaseAdminClient();
-    const { data: post } = await admin
-      .from("posts")
-      .select("author_id")
-      .eq("id", parsed.data.postId)
-      .single();
-
-    if (post && post.author_id !== session.userId) {
-      await admin.from("notifications").insert({
-        recipient_id: post.author_id,
-        type: "new_comment",
-        title: "New comment on your community reflection",
-        body: `${session.profile.display_name} commented on your post.`,
-        link_url: `/community/post/${parsed.data.postId}`,
-      });
-    }
+  if (res.error) {
+    return { error: res.error };
   }
 
   revalidatePath("/community");
@@ -371,16 +391,6 @@ export async function toggleChapterMembershipAction(
   };
 }
 
-function slugifyMasjid(name: string, area: string): string {
-  const base = `${name}-${area}`
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 72);
-  return base || `masjid-${Date.now()}`;
-}
-
 export async function submitMasjidRegistrationAction(input: {
   masjidName: string;
   area: string;
@@ -399,128 +409,17 @@ export async function submitMasjidRegistrationAction(input: {
     return { error: "Backend is not configured." };
   }
 
-  const parsed = masjidRegistrationSchema.safeParse(input);
-  if (!parsed.success) {
-    return {
-      error:
-        parsed.error.issues[0]?.message ??
-        "Please check all required Masjid registration fields.",
-    };
-  }
-
-  const normalizedName = normalizeLocationText(parsed.data.masjidName);
-  const normalizedDistrict = normalizeLocationText(parsed.data.district);
-  const normalizedArea = normalizeLocationText(parsed.data.area);
-
-  // Prevent duplicate pending/approved/suspended Masjid registrations in same district + area
-  const dbReader = hasSupabaseServiceRole()
-    ? createSupabaseAdminClient()
-    : supabase;
-
-  const { data: existingDistrictMasjids } = await dbReader
-    .from("chapters")
-    .select("id, name, area, district, status, slug")
-    .eq("district", parsed.data.district)
-    .neq("status", "rejected")
-    .limit(200);
-
-  const duplicate = (existingDistrictMasjids ?? []).find(
-    (c) =>
-      normalizeLocationText(c.district as string) === normalizedDistrict &&
-      normalizeLocationText(c.area as string) === normalizedArea &&
-      normalizeLocationText(c.name as string) === normalizedName
+  const res = await submitMasjidRegistrationService(
+    { userId: session.userId, input },
+    { userSupabase: supabase }
   );
-
-  if (duplicate) {
-    return {
-      error:
-        duplicate.status === "pending"
-          ? `A registration for ${parsed.data.masjidName} in ${parsed.data.area} (${parsed.data.district}) is already pending review.`
-          : `${parsed.data.masjidName} in ${parsed.data.area} (${parsed.data.district}) is already registered in the directory.`,
-    };
-  }
-
-  // Generate unique slug
-  const baseSlug = slugifyMasjid(parsed.data.masjidName, parsed.data.area);
-  let finalSlug = baseSlug;
-  const { data: slugRows } = await dbReader
-    .from("chapters")
-    .select("slug")
-    .ilike("slug", `${baseSlug}%`)
-    .limit(50);
-
-  const existingSlugs = new Set(
-    (slugRows ?? []).map((r) => String(r.slug).toLowerCase())
-  );
-  if (existingSlugs.has(finalSlug)) {
-    let suffix = 2;
-    while (existingSlugs.has(`${baseSlug}-${suffix}`) && suffix < 100) {
-      suffix++;
-    }
-    finalSlug = existingSlugs.has(`${baseSlug}-${suffix}`)
-      ? `${baseSlug}-${Date.now().toString(36)}`
-      : `${baseSlug}-${suffix}`;
-  }
-
-  // Insert Masjid listing as strictly 'pending' — cannot self-approve
-  const { data: createdChapter, error: chapErr } = await supabase
-    .from("chapters")
-    .insert({
-      slug: finalSlug,
-      name: parsed.data.masjidName,
-      district: parsed.data.district,
-      area: parsed.data.area,
-      address: parsed.data.address || null,
-      landmark: parsed.data.landmark || null,
-      description: parsed.data.description || "",
-      approved_contact: null,
-      coordinator_id: null,
-      status: "pending",
-      submitted_by: session.userId,
-      reviewed_by: null,
-      reviewed_at: null,
-    })
-    .select("id")
-    .single();
-
-  if (chapErr || !createdChapter) {
-    return {
-      error:
-        chapErr?.code === "23505"
-          ? `A Masjid with this name already exists or is pending review in ${parsed.data.area} (${parsed.data.district}).`
-          : chapErr?.message ?? "Could not submit your Masjid registration.",
-    };
-  }
-
-  const { error: detailsErr } = await supabase
-    .from("masjid_registration_details")
-    .insert({
-      chapter_id: createdChapter.id,
-      submitted_by: session.userId,
-      representative_name: parsed.data.representativeName,
-      representative_phone: parsed.data.representativePhone,
-      representative_email: parsed.data.representativeEmail,
-      authorization_confirmed: true,
-    });
-
-  if (detailsErr) {
-    // Clean up orphaned pending chapter if private rep details insert failed
-    const dbCleaner = hasSupabaseServiceRole()
-      ? createSupabaseAdminClient()
-      : supabase;
-    await dbCleaner.from("chapters").delete().eq("id", createdChapter.id);
-    return {
-      error:
-        detailsErr.message ||
-        "Could not save representative details. Please verify the Masjid migration is applied.",
-    };
-  }
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin");
   revalidatePath("/masjids");
   revalidatePath("/settings");
-  return { chapterId: createdChapter.id as string };
+  return { chapterId: res.chapterId };
 }
 
 export async function cancelJoinRequestAction(

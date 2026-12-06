@@ -12,7 +12,17 @@ import {
   eventSchema,
   resourceSchema,
 } from "@/lib/validations/schemas";
-import { moderatePostWithMedia } from "@/lib/media/post-moderation-service";
+import {
+  moderatePostAdminService,
+  publishChapterAnnouncementAdminService,
+  removeChapterAnnouncementAdminService,
+  resolveReportAdminService,
+  reviewJoinRequestAdminService,
+  reviewMasjidRegistrationAdminService,
+  toggleChapterStatusAdminService,
+  updateMemberRoleAdminService,
+  updateMemberStatusAdminService,
+} from "@/lib/admin/admin-mutations";
 import {
   deleteCuratedEvent,
   upsertCuratedEvent,
@@ -364,38 +374,19 @@ export async function updateMemberRoleAction(
   newRole: UserRole
 ): Promise<{ error?: string }> {
   const session = await requireRole(["super_admin"], "/admin/members");
-
-  if (memberId === session.userId && newRole !== "super_admin") {
-    return { error: "You cannot demote your own Super Admin account." };
-  }
-
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({ role: newRole })
-    .eq("id", memberId);
-
-  if (error) return { error: error.message };
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: "member_role_updated",
-    targetTable: "profiles",
-    targetId: memberId,
-    metadata: { newRole },
-  });
-
-  if (memberId !== session.userId) {
-    await sendNotifications({
-      recipientIds: [memberId],
-      type: "system",
-      title: "Account role updated",
-      body: `Your community role has been updated to ${newRole.replace("_", " ")}.`,
-      linkUrl: "/profile",
-    });
-  }
+  const res = await updateMemberRoleAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    { memberId, newRole }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/members");
   revalidatePath("/notifications");
@@ -408,38 +399,19 @@ export async function updateMemberStatusAction(
   reason?: string
 ): Promise<{ error?: string }> {
   const session = await requireRole(["super_admin"], "/admin/members");
-
-  if (memberId === session.userId && newStatus === "suspended") {
-    return { error: "You cannot suspend your own account." };
-  }
-
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({ status: newStatus })
-    .eq("id", memberId);
-
-  if (error) return { error: error.message };
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: `member_status_${newStatus}`,
-    targetTable: "profiles",
-    targetId: memberId,
-    reason,
-  });
-
-  if (newStatus === "active" && memberId !== session.userId) {
-    await sendNotifications({
-      recipientIds: [memberId],
-      type: "system",
-      title: "Your account is now active",
-      body: "You can now participate in local Masjids, community discussions, and events.",
-      linkUrl: "/profile",
-    });
-  }
+  const res = await updateMemberStatusAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    { memberId, newStatus, reason }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/members");
   revalidatePath("/notifications");
@@ -635,117 +607,16 @@ export async function reviewMasjidRegistrationAction(input: {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { data: masjid, error: fetchErr } = await supabase
-    .from("chapters")
-    .select("id, name, slug, area, district, status, submitted_by, coordinator_id")
-    .eq("id", input.chapterId)
-    .single();
-
-  if (fetchErr || !masjid) {
-    return { error: "Masjid registration request not found." };
-  }
-
-  const trimmedNote = input.reviewNote?.trim() || "";
-  if (input.decision === "rejected" && trimmedNote.length < 3) {
-    return {
-      error: "Please provide a brief rejection reason for internal review records.",
-    };
-  }
-
-  const nextStatus = input.decision === "approved" ? "active" : "rejected";
-  const nowIso = new Date().toISOString();
-  const submittedBy = (masjid.submitted_by as string | null) ?? null;
-
-  const canAssignCoord =
-    input.decision === "approved" &&
-    Boolean(input.assignSubmitterAsCoordinator) &&
-    session.profile.role === "super_admin" &&
-    Boolean(submittedBy);
-
-  const { error: updErr } = await supabase
-    .from("chapters")
-    .update({
-      status: nextStatus,
-      reviewed_by: session.userId,
-      reviewed_at: nowIso,
-      rejection_reason: input.decision === "rejected" ? trimmedNote : null,
-      legacy_needs_review: false,
-      ...(canAssignCoord ? { coordinator_id: submittedBy } : {}),
-    })
-    .eq("id", input.chapterId);
-
-  if (updErr) {
-    return { error: updErr.message };
-  }
-
-  const dbWriter = hasSupabaseServiceRole()
-    ? createSupabaseAdminClient()
-    : supabase;
-
-  if (input.decision === "approved" && submittedBy) {
-    // Optionally elevate role only if explicitly assigning coordinator & user is currently plain member
-    if (canAssignCoord) {
-      await dbWriter
-        .from("profiles")
-        .update({ role: "chapter_coordinator" })
-        .eq("id", submittedBy)
-        .eq("role", "member");
-    }
-
-    // Auto-enrol submitter in this Masjid if they do not already belong to another Masjid
-    const { data: existingMem } = await dbWriter
-      .from("chapter_members")
-      .select("chapter_id")
-      .eq("profile_id", submittedBy);
-
-    if ((existingMem ?? []).length === 0) {
-      await dbWriter.from("chapter_members").upsert(
-        {
-          chapter_id: masjid.id,
-          profile_id: submittedBy,
-        },
-        { onConflict: "chapter_id,profile_id", ignoreDuplicates: true }
-      );
-    }
-  }
-
-  // Send privacy-preserving notification to the applicant (never expose private contact details)
-  if (submittedBy && hasSupabaseServiceRole()) {
-    const admin = createSupabaseAdminClient();
-    const title =
-      input.decision === "approved"
-        ? "Masjid registration approved"
-        : "Masjid registration rejected";
-    const body =
-      input.decision === "approved"
-        ? `${masjid.name as string} (${masjid.area as string}, ${masjid.district as string}) is now approved and listed in the Masjids directory.`
-        : `Your registration for ${masjid.name as string} was not approved.${trimmedNote ? ` Reason: ${trimmedNote}` : ""}`;
-    const linkUrl =
-      input.decision === "approved"
-        ? `/masjids/${masjid.slug as string}`
-        : "/settings#masjids";
-
-    await admin.from("notifications").insert({
-      recipient_id: submittedBy,
-      type: "system",
-      title,
-      body,
-      link_url: linkUrl,
-    });
-  }
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: `masjid_registration_${input.decision}`,
-    targetTable: "chapters",
-    targetId: input.chapterId,
-    reason: trimmedNote || null,
-    metadata: {
-      name: masjid.name,
-      district: masjid.district,
-      area: masjid.area,
+  const res = await reviewMasjidRegistrationAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
     },
-  });
+    input
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
@@ -773,176 +644,16 @@ export async function reviewJoinRequestAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { data: req, error: fetchErr } = await supabase
-    .from("join_requests")
-    .select(
-      "id, applicant_id, request_type, chapter_id, proposed_chapter_name, status"
-    )
-    .eq("id", requestId)
-    .single();
-
-  if (fetchErr || !req) {
-    return { error: "Request not found." };
-  }
-
-  if (req.status !== "pending") {
-    return { error: "This request has already been reviewed." };
-  }
-
-  const trimmedNote = reviewNote?.trim() || null;
-  const applicantId = (req.applicant_id as string | null) ?? null;
-
-  const dbWriter = hasSupabaseServiceRole()
-    ? createSupabaseAdminClient()
-    : supabase;
-
-  let chapterInfo: {
-    id: string;
-    name: string;
-    slug: string;
-    status: string;
-  } | null = null;
-
-  if (req.chapter_id) {
-    const { data: chap } = await supabase
-      .from("chapters")
-      .select("id, name, slug, status")
-      .eq("id", req.chapter_id)
-      .maybeSingle();
-    if (chap) {
-      chapterInfo = {
-        id: chap.id as string,
-        name: chap.name as string,
-        slug: chap.slug as string,
-        status: chap.status as string,
-      };
-    }
-  }
-
-  let canEnrollInChapter = false;
-  if (
-    decision === "approved" &&
-    applicantId &&
-    req.chapter_id &&
-    req.request_type !== "new_chapter"
-  ) {
-    if (!chapterInfo || chapterInfo.status !== "active") {
-      return {
-        error:
-          "Cannot approve Masjid membership because the target Masjid is not approved/active.",
-      };
-    }
-
-    const { data: existingMemberships } = await dbWriter
-      .from("chapter_members")
-      .select("chapter_id")
-      .eq("profile_id", applicantId);
-
-    const hasOtherChapter = (existingMemberships ?? []).some(
-      (m) => m.chapter_id !== req.chapter_id
-    );
-
-    if (hasOtherChapter) {
-      if (req.request_type === "general_member") {
-        return {
-          error:
-            "This user is already a member of another Masjid (one Masjid per member). They must leave their current Masjid before joining a new one.",
-        };
-      }
-      canEnrollInChapter = false;
-    } else {
-      canEnrollInChapter = true;
-    }
-  }
-
-  const { error } = await supabase
-    .from("join_requests")
-    .update({
-      status: decision,
-      reviewed_by: session.userId,
-      review_note: trimmedNote,
-      reviewed_at: new Date().toISOString(),
-    })
-    .eq("id", requestId);
-
-  if (error) return { error: error.message };
-
-  let autoEnrolled = false;
-  if (canEnrollInChapter && applicantId && req.chapter_id) {
-    const { error: enrollErr } = await dbWriter.from("chapter_members").upsert(
-      {
-        chapter_id: req.chapter_id,
-        profile_id: applicantId,
-      },
-      { onConflict: "chapter_id,profile_id", ignoreDuplicates: true }
-    );
-    if (enrollErr) {
-      return {
-        error: `Request approved, but auto-enrolment failed: ${enrollErr.message}`,
-      };
-    }
-    autoEnrolled = true;
-  }
-
-  if (applicantId && hasSupabaseServiceRole()) {
-    const admin = createSupabaseAdminClient();
-    let title = "Update on your Masjid request";
-    let body = "Your request status has been updated.";
-    let linkUrl = "/settings#applications";
-
-    if (decision === "approved") {
-      if (autoEnrolled && chapterInfo) {
-        title = "Masjid membership approved";
-        body = `Your join Masjid request was approved, and you are now a member of ${chapterInfo.name}.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
-        linkUrl = `/masjids/${chapterInfo.slug}`;
-      } else if (req.request_type === "new_chapter") {
-        title = "Masjid registration approved";
-        body = `Your request regarding ${
-          (req.proposed_chapter_name as string | null) ?? "your local Masjid"
-        } has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
-      } else {
-        title = "Masjid request approved";
-        body = `Your application has been approved.${trimmedNote ? ` Note: ${trimmedNote}` : ""}`;
-      }
-    } else if (req.request_type === "general_member" && chapterInfo) {
-      title = "Join Masjid request not approved";
-      body = trimmedNote
-        ? `Your request to join ${chapterInfo.name} was not approved. Reason: ${trimmedNote}`
-        : `Your request to join ${chapterInfo.name} was not approved. Please check Settings or contact us for guidance.`;
-    } else if (req.request_type === "new_chapter") {
-      const proposedChapterName =
-        (req.proposed_chapter_name as string | null) ?? "a local Masjid";
-      title = "Masjid registration rejected";
-      body = trimmedNote
-        ? `Your request regarding ${proposedChapterName} was not approved. Reason: ${trimmedNote}`
-        : `Your request regarding ${proposedChapterName} was not approved. Please check Settings or contact us for guidance.`;
-    } else {
-      title = "Application update";
-      body = trimmedNote
-        ? `Your membership application was not approved. Reason: ${trimmedNote}`
-        : "Your membership application was not approved. Please check Settings or contact us for guidance.";
-    }
-
-    await admin.from("notifications").insert({
-      recipient_id: applicantId,
-      type: "system",
-      title,
-      body,
-      link_url: linkUrl,
-    });
-  }
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: `join_request_${decision}`,
-    targetTable: "join_requests",
-    targetId: requestId,
-    reason: trimmedNote,
-    metadata: {
-      autoEnrolled,
-      chapterId: req.chapter_id ?? null,
+  const res = await reviewJoinRequestAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
     },
-  });
+    { requestId, decision, reviewNote }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
@@ -952,7 +663,7 @@ export async function reviewJoinRequestAction(
   revalidatePath("/community");
   revalidatePath("/masjids");
   revalidatePath("/chapters");
-  return { autoEnrolled };
+  return { autoEnrolled: res.autoEnrolled };
 }
 
 export async function toggleChapterStatusAction(
@@ -966,25 +677,16 @@ export async function toggleChapterStatusAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const targetStatus = status === "inactive" ? "suspended" : status;
-
-  const { error } = await supabase
-    .from("chapters")
-    .update({
-      status: targetStatus,
-      reviewed_by: session.userId,
-      reviewed_at: new Date().toISOString(),
-    })
-    .eq("id", chapterId);
-
-  if (error) return { error: error.message };
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: `masjid_${targetStatus}`,
-    targetTable: "chapters",
-    targetId: chapterId,
-  });
+  const res = await toggleChapterStatusAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    { chapterId, status }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
@@ -1151,87 +853,16 @@ export async function publishChapterAnnouncementAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const trimmed = content.trim();
-  if (trimmed.length < 5 || trimmed.length > 2500) {
-    return {
-      error: "Announcement must be between 5 and 2500 characters.",
-    };
-  }
-
-  const { data: chapInfo } = await supabase
-    .from("chapters")
-    .select("coordinator_id, name, slug")
-    .eq("id", chapterId)
-    .single();
-
-  if (session.profile.role === "chapter_coordinator") {
-    if (!chapInfo || chapInfo.coordinator_id !== session.userId) {
-      return {
-        error: "You may only post announcements for your assigned Masjid.",
-      };
-    }
-  }
-
-  const { data, error } = await supabase
-    .from("posts")
-    .insert({
-      author_id: session.userId,
-      chapter_id: chapterId,
-      content: trimmed,
-      activity_category: "community_announcement",
-      status: "approved",
-      moderated_by: session.userId,
-      moderated_at: new Date().toISOString(),
-      published_at: new Date().toISOString(),
-    })
-    .select("id")
-    .single();
-
-  if (error || !data) {
-    return { error: error?.message ?? "Failed to publish announcement." };
-  }
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: "masjid_announcement_published",
-    targetTable: "posts",
-    targetId: data.id as string,
-    metadata: { chapterId },
-  });
-
-  if (hasSupabaseServiceRole() && chapInfo) {
-    const title = `Masjid Announcement · ${chapInfo.name as string}`;
-    const body = trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed;
-    const linkUrl = `/community/${chapInfo.slug as string}`;
-
-    const broadcasted = await sendBroadcastNotification({
-      chapterId,
-      type: "chapter_announcement",
-      title,
-      body,
-      linkUrl,
-      createdBy: session.userId,
-    });
-
-    if (!broadcasted) {
-      const admin = createSupabaseAdminClient();
-      const { data: members } = await admin
-        .from("chapter_members")
-        .select("profile_id")
-        .eq("chapter_id", chapterId);
-      const recipientIds = (members ?? [])
-        .map((m) => m.profile_id as string)
-        .filter((id) => id !== session.userId);
-
-      await sendNotifications({
-        recipientIds,
-        type: "chapter_announcement",
-        title,
-        body,
-        linkUrl,
-      });
-    }
-  }
+  const res = await publishChapterAnnouncementAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    { chapterId, content }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
@@ -1251,34 +882,16 @@ export async function removeChapterAnnouncementAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  if (session.profile.role === "chapter_coordinator") {
-    const { data: chap } = await supabase
-      .from("chapters")
-      .select("coordinator_id")
-      .eq("id", chapterId)
-      .single();
-    if (!chap || chap.coordinator_id !== session.userId) {
-      return {
-        error: "You may only manage announcements for your assigned Masjid.",
-      };
-    }
-  }
-
-  const { error } = await supabase
-    .from("posts")
-    .update({ status: "removed" })
-    .eq("id", postId)
-    .eq("chapter_id", chapterId)
-    .eq("activity_category", "community_announcement");
-
-  if (error) return { error: error.message };
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: "masjid_announcement_removed",
-    targetTable: "posts",
-    targetId: postId,
-  });
+  const res = await removeChapterAnnouncementAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    { postId, chapterId }
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/masjids");
   revalidatePath("/admin/chapters");
@@ -1301,58 +914,16 @@ export async function moderatePostAction(
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const modRes = await moderatePostWithMedia(
+  const res = await moderatePostAdminService(
     {
-      postId,
-      decision,
-      reason,
-      moderatorId: session.userId,
-      moderatorRole: session.profile.role,
-      moderatorStatus: session.profile.status,
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
     },
-    { userSupabase: supabase }
+    { postId, decision, reason }
   );
-
-  if (modRes.error) {
-    return { error: modRes.error };
-  }
-
-  // Send in-app notification to the author
-  if (modRes.authorId && hasSupabaseServiceRole()) {
-    const admin = createSupabaseAdminClient();
-    await admin.from("notifications").insert({
-      recipient_id: modRes.authorId,
-      type: decision === "approved" ? "post_approved" : "post_rejected",
-      title:
-        decision === "approved"
-          ? "Your community post has been approved"
-          : decision === "rejected"
-          ? "Your community post has been rejected"
-          : "Your community post was removed by moderators",
-      body:
-        decision === "approved"
-          ? "Your reflection is now visible in the community feed."
-          : decision === "rejected"
-          ? reason
-            ? `Your submission was rejected. Reason: ${reason}`
-            : "Your submission was rejected following moderation review. Please review our community and safeguarding guidelines."
-          : reason
-          ? `Your post was removed by moderators. Reason: ${reason}`
-          : "Your post was removed following moderation review. Please review our community and safeguarding guidelines.",
-      link_url: decision === "approved" ? "/community" : "/profile",
-    });
-  }
-
-  // approve_post_with_cloudinary_media RPC writes the post_approved audit row atomically inside DB tx.
-  if (!(decision === "approved" && modRes.approvedViaRpc)) {
-    await writeModerationLog({
-      actorId: session.userId,
-      action: `post_${decision}`,
-      targetTable: "posts",
-      targetId: postId,
-      reason,
-    });
-  }
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/posts");
   revalidatePath("/admin");
@@ -2189,73 +1760,16 @@ export async function resolveReportAction(params: {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Backend not configured." };
 
-  const { data: report } = await supabase
-    .from("reports")
-    .select("*")
-    .eq("id", params.reportId)
-    .single();
-
-  if (!report) return { error: "Report not found." };
-
-  if (params.removeTargetContent) {
-    if (report.target_type === "post" && report.post_id) {
-      const modRes = await moderatePostAction(
-        report.post_id as string,
-        "removed",
-        params.resolutionNote || "Removed following community report."
-      );
-      if (modRes.error) {
-        return { error: `Could not remove reported post: ${modRes.error}` };
-      }
-    } else if (report.target_type === "comment" && report.comment_id) {
-      const { error: commentErr } = await supabase
-        .from("comments")
-        .update({ status: "removed" })
-        .eq("id", report.comment_id);
-      if (commentErr) {
-        return {
-          error: `Could not remove reported comment: ${commentErr.message}`,
-        };
-      }
-    }
-  }
-
-  const { error } = await supabase
-    .from("reports")
-    .update({
-      status: params.status,
-      resolved_by: session.userId,
-      resolution_note: params.resolutionNote || null,
-      resolved_at: new Date().toISOString(),
-    })
-    .eq("id", params.reportId);
-
-  if (error) return { error: error.message };
-
-  await writeModerationLog({
-    actorId: session.userId,
-    action: `report_${params.status}`,
-    targetTable: "reports",
-    targetId: params.reportId,
-    reason: params.resolutionNote,
-    metadata: { removeTargetContent: Boolean(params.removeTargetContent) },
-  });
-
-  if (
-    (params.status === "resolved" || params.status === "dismissed") &&
-    report.reporter_id &&
-    report.reporter_id !== session.userId
-  ) {
-    await sendNotifications({
-      recipientIds: [report.reporter_id as string],
-      type: "system",
-      title: `Your community report was ${params.status}`,
-      body: params.resolutionNote?.trim()
-        ? `Moderator update: ${params.resolutionNote.trim()}`
-        : "Thank you for helping safeguard Rijāl al-Fajr Kashmir. Moderators have completed reviewing your report.",
-      linkUrl: "/community",
-    });
-  }
+  const res = await resolveReportAdminService(
+    {
+      userId: session.userId,
+      role: session.profile.role,
+      status: session.profile.status,
+      supabase,
+    },
+    params
+  );
+  if (res.error) return { error: res.error };
 
   revalidatePath("/admin/reports");
   revalidatePath("/admin");

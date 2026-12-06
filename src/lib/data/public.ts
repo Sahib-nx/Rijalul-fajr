@@ -442,20 +442,21 @@ const getPublicEventsCached = unstable_cache(
 
     if (supabase) {
       const nowIso = new Date().toISOString();
-      const { chapters } = await getAllActiveChaptersCached();
+      let chapters = [] as Chapter[];
+      let matchedChapter: Chapter | undefined;
 
-      const matchedChapter = chapterSlug
-        ? chapters.find((c) => c.slug === chapterSlug)
-        : undefined;
-
-      if (chapterSlug && !matchedChapter) {
-        return {
-          upcoming: [],
-          past: [],
-          chapters,
-          hasMorePast: false,
-          isPreview: false,
-        };
+      if (chapterSlug) {
+        ({ chapters } = await getAllActiveChaptersCached());
+        matchedChapter = chapters.find((c) => c.slug === chapterSlug);
+        if (!matchedChapter) {
+          return {
+            upcoming: [],
+            past: [],
+            chapters,
+            hasMorePast: false,
+            isPreview: false,
+          };
+        }
       }
 
       let upQ = supabase
@@ -491,8 +492,20 @@ const getPublicEventsCached = unstable_cache(
         }
       }
 
-      const [{ data: upcoming, error: upErr }, { data: past, error: pastErr }] =
-        await Promise.all([upQ, pastQ]);
+      const [
+        chapRes,
+        { data: upcoming, error: upErr },
+        { data: past, error: pastErr },
+      ] = await Promise.all([
+        chapterSlug
+          ? Promise.resolve({ chapters, hasError: false })
+          : getAllActiveChaptersCached(),
+        upQ,
+        pastQ,
+      ]);
+      if (!chapterSlug) {
+        chapters = chapRes.chapters;
+      }
 
       if (upErr || pastErr) {
         throw new Error(

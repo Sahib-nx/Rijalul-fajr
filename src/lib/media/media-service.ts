@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -192,6 +193,7 @@ export interface MediaProvider {
     mainBytes: Buffer;
     thumbBytes: Buffer;
     mimeType: AllowedMime;
+    supabase?: SupabaseClient;
   }): Promise<StoredPendingPair>;
   getSignedPreviewUrl(path: string, expiresInSeconds?: number): Promise<string | null>;
   getSignedPreviewUrls(
@@ -227,14 +229,16 @@ class SupabaseMediaProvider implements MediaProvider {
     mainBytes,
     thumbBytes,
     mimeType,
+    supabase: providedSupabase,
   }: {
     userId: string;
     postId: string;
     mainBytes: Buffer;
     thumbBytes: Buffer;
     mimeType: AllowedMime;
+    supabase?: SupabaseClient;
   }): Promise<StoredPendingPair> {
-    const supabase = await createSupabaseServerClient();
+    const supabase = providedSupabase ?? (await createSupabaseServerClient());
     if (!supabase) {
       throw new Error("Storage backend is not configured.");
     }

@@ -516,7 +516,11 @@ export async function uploadMemberPendingImage(
       mainBytes: Buffer;
       thumbBytes: Buffer;
       mimeType: AllowedMime;
-    }) => mediaService.uploadPendingPair(args));
+    }) =>
+      mediaService.uploadPendingPair({
+        ...args,
+        supabase: deps.userSupabase,
+      }));
 
   const stored = await uploadPendingFn({
     userId: input.userId,

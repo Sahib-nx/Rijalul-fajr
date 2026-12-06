@@ -1,4 +1,6 @@
 import "server-only";
+import { cache } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseServiceRole } from "@/lib/supabase/env";
@@ -38,7 +40,9 @@ export interface AdminOverviewMetrics {
   storageCapBytes: number;
 }
 
-export async function getAdminOverviewMetrics(): Promise<{
+export async function getAdminOverviewMetrics(
+  providedSupabase?: SupabaseClient
+): Promise<{
   metrics: AdminOverviewMetrics;
   recentLogs: Array<{
     id: string;
@@ -49,7 +53,7 @@ export async function getAdminOverviewMetrics(): Promise<{
     actor_name: string;
   }>;
 }> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) {
     return {
       metrics: {
@@ -79,7 +83,7 @@ export async function getAdminOverviewMetrics(): Promise<{
       .select("id, actor_id, action, target_table, reason, created_at")
       .order("created_at", { ascending: false })
       .limit(10),
-    getAdminUnreadContactCount(),
+    getAdminUnreadContactCount(supabase),
   ]);
 
   if (logsRows.error) {
@@ -247,18 +251,21 @@ export async function getAdminOverviewMetrics(): Promise<{
   };
 }
 
-export async function getAdminMembersPaginated(filters?: {
-  search?: string;
-  role?: string;
-  status?: string;
-  page?: number;
-  pageSize?: number;
-}): Promise<{
+export async function getAdminMembersPaginated(
+  filters?: {
+    search?: string;
+    role?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  },
+  providedSupabase?: SupabaseClient
+): Promise<{
   members: Profile[];
   totalCount: number;
   hasMore: boolean;
 }> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return { members: [], totalCount: 0, hasMore: false };
 
   const page = Math.max(1, filters?.page ?? 1);
@@ -323,7 +330,8 @@ export async function getAdminMembers(filters?: {
 
 export async function getAdminChaptersAndRequests(
   viewerId: string,
-  viewerRole: string
+  viewerRole: string,
+  providedSupabase?: SupabaseClient
 ): Promise<{
   chapters: Chapter[];
   coordinators: Profile[];
@@ -351,7 +359,7 @@ export async function getAdminChaptersAndRequests(
   }>;
   totalMembershipCount: number;
 }> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) {
     return {
       chapters: [],
@@ -533,7 +541,8 @@ export async function getAdminChaptersAndRequests(
 export const getAdminMasjidsAndRequests = getAdminChaptersAndRequests;
 
 export async function getAdminCommentsAndHistory(
-  mode: "comments" | "history" | "both" = "both"
+  mode: "comments" | "history" | "both" = "both",
+  providedSupabase?: SupabaseClient
 ): Promise<{
   comments: Array<{
     id: string;
@@ -553,7 +562,7 @@ export async function getAdminCommentsAndHistory(
     actor_name: string;
   }>;
 }> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return { comments: [], history: [] };
 
   const includeComments = mode === "comments" || mode === "both";
@@ -639,9 +648,10 @@ export async function getAdminCommentsAndHistory(
 }
 
 export async function getAdminPostsForModeration(
-  statusFilter: "pending" | "approved" | "rejected" | "removed"
+  statusFilter: "pending" | "approved" | "rejected" | "removed",
+  providedSupabase?: SupabaseClient
 ): Promise<Post[]> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return [];
 
   const { data, error } = await supabase
@@ -757,7 +767,8 @@ export async function getAdminPostsForModeration(
 
 export async function getAdminEventsAndRegistrations(
   viewerId: string,
-  viewerRole: string
+  viewerRole: string,
+  providedSupabase?: SupabaseClient
 ): Promise<{
   events: EventItem[];
   chapters: Chapter[];
@@ -772,7 +783,7 @@ export async function getAdminEventsAndRegistrations(
     created_at: string;
   }>;
 }> {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return { events: [], chapters: [], registrations: [] };
 
   let chapters: Chapter[] = [];
@@ -848,8 +859,10 @@ export async function getAdminEventsAndRegistrations(
   return { events, chapters, registrations };
 }
 
-export async function getAdminResources(): Promise<ResourceItem[]> {
-  const supabase = await createSupabaseServerClient();
+export async function getAdminResources(
+  providedSupabase?: SupabaseClient
+): Promise<ResourceItem[]> {
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return [];
 
   const { data, error } = await supabase
@@ -865,7 +878,9 @@ export async function getAdminResources(): Promise<ResourceItem[]> {
   return (data ?? []) as ResourceItem[];
 }
 
-export async function getAdminReports(): Promise<
+export async function getAdminReports(
+  providedSupabase?: SupabaseClient
+): Promise<
   Array<
     ReportItem & {
       post_excerpt?: string | null;
@@ -874,7 +889,7 @@ export async function getAdminReports(): Promise<
     }
   >
 > {
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return [];
 
   const { data, error } = await supabase
@@ -931,8 +946,10 @@ export async function getAdminReports(): Promise<
   }));
 }
 
-export async function getAdminUnreadContactCount(): Promise<number> {
-  const supabase = await createSupabaseServerClient();
+async function fetchAdminUnreadContactCount(
+  providedSupabase?: SupabaseClient
+): Promise<number> {
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) return 0;
 
   const { count, error } = await supabase
@@ -955,7 +972,22 @@ export async function getAdminUnreadContactCount(): Promise<number> {
   return count ?? 0;
 }
 
-export async function getAdminContactMessages(): Promise<{
+const getCachedSsrUnreadContactCount = cache(() =>
+  fetchAdminUnreadContactCount()
+);
+
+export async function getAdminUnreadContactCount(
+  providedSupabase?: SupabaseClient
+): Promise<number> {
+  if (!providedSupabase) {
+    return getCachedSsrUnreadContactCount();
+  }
+  return fetchAdminUnreadContactCount(providedSupabase);
+}
+
+export async function getAdminContactMessages(
+  providedSupabase?: SupabaseClient
+): Promise<{
   messages: ContactMessage[];
   unreadCount: number;
   totalCount: number;
@@ -964,7 +996,7 @@ export async function getAdminContactMessages(): Promise<{
   missingEmailVars: string[];
 }> {
   const emailStatus = getContactEmailConfigStatus();
-  const supabase = await createSupabaseServerClient();
+  const supabase = providedSupabase ?? (await createSupabaseServerClient());
   if (!supabase) {
     return {
       messages: [],
@@ -976,32 +1008,14 @@ export async function getAdminContactMessages(): Promise<{
     };
   }
 
-  const [{ data: rawMessages, count, error: msgErr }, { data: rawReplies, error: repliesErr }] =
-    await Promise.all([
-      supabase
-        .from("contact_messages")
-        .select("*", { count: "exact" })
-        .order("created_at", { ascending: false })
-        .limit(200),
-      supabase
-        .from("contact_message_replies")
-        .select("*")
-        .order("created_at", { ascending: true })
-        .limit(1000),
-    ]);
+  const { data: rawMessages, count, error: msgErr } = await supabase
+    .from("contact_messages")
+    .select("*", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .limit(200);
 
   if (msgErr) {
     throw new Error(`Unable to load contact messages: ${msgErr.message}`);
-  }
-
-  const repliesSchemaMissing = Boolean(
-    repliesErr &&
-      /relation .* does not exist|could not find the table/i.test(
-        repliesErr.message
-      )
-  );
-  if (repliesErr && !repliesSchemaMissing) {
-    throw new Error(`Unable to load message replies: ${repliesErr.message}`);
   }
 
   const rows = (rawMessages ?? []) as Array<
@@ -1016,6 +1030,26 @@ export async function getAdminContactMessages(): Promise<{
       created_at: string;
     }
   >;
+
+  const messageIds = rows.map((r) => r.id);
+  const { data: rawReplies, error: repliesErr } =
+    messageIds.length > 0
+      ? await supabase
+          .from("contact_message_replies")
+          .select("*")
+          .in("contact_message_id", messageIds)
+          .order("created_at", { ascending: true })
+      : { data: [], error: null };
+
+  const repliesSchemaMissing = Boolean(
+    repliesErr &&
+      /relation .* does not exist|could not find the table/i.test(
+        repliesErr.message
+      )
+  );
+  if (repliesErr && !repliesSchemaMissing) {
+    throw new Error(`Unable to load message replies: ${repliesErr.message}`);
+  }
 
   const hasExtendedCols =
     rows.length === 0 ? !repliesSchemaMissing : rows[0].is_read !== undefined;

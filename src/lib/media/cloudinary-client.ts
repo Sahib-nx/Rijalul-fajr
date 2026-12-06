@@ -40,6 +40,29 @@ export const CLOUDINARY_THUMB_EAGER_TRANSFORM = "c_limit,q_auto:good,w_480";
 export const CLOUDINARY_EVENT_INCOMING_TRANSFORM =
   "c_limit,w_1920,h_1920,q_auto:good,f_webp";
 
+function withCloudinaryTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new CloudinaryApiError(`${label} timed out after ${timeoutMs}ms.`, 504));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function isCloudinaryConfigured(): boolean {
   return Boolean(
     process.env.CLOUDINARY_CLOUD_NAME?.trim() &&
@@ -202,12 +225,16 @@ export async function fetchAdminResource(
 ): Promise<CloudinaryAdminResource | null> {
   const { sdk } = getConfiguredCloudinarySdk();
   try {
-    const res = await sdk.api.resource(publicId, {
-      type: deliveryType,
-      resource_type: "image",
-      context: true,
-      derived: true,
-    });
+    const res = await withCloudinaryTimeout(
+      sdk.api.resource(publicId, {
+        type: deliveryType,
+        resource_type: "image",
+        context: true,
+        derived: true,
+      }),
+      8000,
+      "Cloudinary admin resource lookup"
+    );
     return res as CloudinaryAdminResource;
   } catch (err: unknown) {
     const httpCode =
@@ -252,6 +279,13 @@ export async function uploadAuthenticatedPostImage(params: {
   const context = `sha256=${params.expectedSha256}|post_id=${params.postId}|image_id=${params.imageId}|uploader_id=${params.uploaderId}`;
 
   const uploadRes = await new Promise<UploadApiResponse>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      stream.destroy(new CloudinaryApiError("Cloudinary upload timed out after 20000ms.", 504));
+      reject(new CloudinaryApiError("Cloudinary upload timed out after 20000ms.", 504));
+    }, 20000);
     const stream = sdk.uploader.upload_stream(
       {
         public_id: publicId,
@@ -280,6 +314,9 @@ export async function uploadAuthenticatedPostImage(params: {
         context,
       },
       (err, result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         if (err || !result) {
           reject(err ?? new Error("Empty upload response from Cloudinary."));
           return;
@@ -350,11 +387,15 @@ export async function destroyRemoteCloudinaryAsset(params: {
   resourceType?: "image" | "raw" | "video";
 }): Promise<{ deleted: boolean; result: string }> {
   const { sdk } = getConfiguredCloudinarySdk();
-  const res = (await sdk.uploader.destroy(params.publicId, {
-    type: params.deliveryType,
-    resource_type: params.resourceType ?? "image",
-    invalidate: true,
-  })) as { result?: string };
+  const res = (await withCloudinaryTimeout(
+    sdk.uploader.destroy(params.publicId, {
+      type: params.deliveryType,
+      resource_type: params.resourceType ?? "image",
+      invalidate: true,
+    }),
+    8000,
+    "Cloudinary asset destroy"
+  )) as { result?: string };
 
   const result = res?.result ?? "unknown";
   if (result === "ok" || result === "not found") {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import {
   CalendarDays,
   BarChart3,
@@ -22,9 +23,19 @@ import {
 import type { PrayerName, SalahEntry, SalahStatus } from "@/lib/types/database";
 import { useToast } from "@/components/providers/ToastProvider";
 import { SalahTodayView } from "./SalahTodayView";
-import { SalahCalendarView } from "./SalahCalendarView";
-import { SalahInsightsView } from "./SalahInsightsView";
-import { SalahSettingsView } from "./SalahSettingsView";
+
+const SalahCalendarView = dynamic(
+  () => import("./SalahCalendarView").then((m) => m.SalahCalendarView),
+  { ssr: false }
+);
+const SalahInsightsView = dynamic(
+  () => import("./SalahInsightsView").then((m) => m.SalahInsightsView),
+  { ssr: false }
+);
+const SalahSettingsView = dynamic(
+  () => import("./SalahSettingsView").then((m) => m.SalahSettingsView),
+  { ssr: false }
+);
 
 export type SalahTab = "today" | "calendar" | "insights" | "settings";
 

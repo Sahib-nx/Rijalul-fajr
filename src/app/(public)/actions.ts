@@ -5,9 +5,9 @@ import { headers } from "next/headers";
 import { getSessionContext } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { submitContactMessageService } from "@/lib/contact/contact-service";
+import { submitJoinRequestService } from "@/lib/community/member-services";
 import {
   eventRegistrationSchema,
-  joinRequestSchema,
 } from "@/lib/validations/schemas";
 
 export interface PublicFormState {
@@ -45,112 +45,30 @@ export async function submitJoinRequestAction(
     };
   }
 
-  const parsed = joinRequestSchema.safeParse({
-    requestType: formData.get("requestType"),
-    applicantName: formData.get("applicantName"),
-    email: formData.get("email"),
-    phone: formData.get("phone")?.toString() ?? "",
-    district: formData.get("district"),
-    area: formData.get("area"),
-    chapterId: formData.get("chapterId")?.toString() ?? "",
-    proposedChapterName:
-      formData.get("proposedChapterName")?.toString() ?? "",
-    guardianRelationship:
-      formData.get("guardianRelationship")?.toString() ?? "",
-    guardianConsent: formData.get("guardianConsent") === "on",
-    notes: formData.get("notes")?.toString() ?? "",
-  });
+  const result = await submitJoinRequestService(
+    {
+      userId: session.userId,
+      input: {
+        requestType: formData.get("requestType"),
+        applicantName: formData.get("applicantName"),
+        email: formData.get("email"),
+        phone: formData.get("phone")?.toString() ?? "",
+        district: formData.get("district"),
+        area: formData.get("area"),
+        chapterId: formData.get("chapterId")?.toString() ?? "",
+        proposedChapterName:
+          formData.get("proposedChapterName")?.toString() ?? "",
+        guardianRelationship:
+          formData.get("guardianRelationship")?.toString() ?? "",
+        guardianConsent: formData.get("guardianConsent") === "on",
+        notes: formData.get("notes")?.toString() ?? "",
+      },
+    },
+    { userSupabase: supabase }
+  );
 
-  if (!parsed.success) {
-    return {
-      error:
-        parsed.error.issues[0]?.message ??
-        "Please check the fields in your application.",
-    };
-  }
-
-  if (parsed.data.requestType === "general_member") {
-    const [{ data: anyMembership }, { data: anyPendingGeneral }] =
-      await Promise.all([
-        supabase
-          .from("chapter_members")
-          .select("id")
-          .eq("profile_id", session.userId)
-          .limit(1),
-        supabase
-          .from("join_requests")
-          .select("id")
-          .eq("applicant_id", session.userId)
-          .eq("request_type", "general_member")
-          .eq("status", "pending")
-          .limit(1),
-      ]);
-
-    if ((anyMembership ?? []).length > 0) {
-      return {
-        error:
-          "You are already a member of a Masjid. You may belong to only one Masjid at a time — leave your current Masjid in Profile or Settings before applying to another.",
-      };
-    }
-
-    if ((anyPendingGeneral ?? []).length > 0) {
-      return {
-        error:
-          "You already have a pending Masjid membership request. Check or cancel it in Settings.",
-      };
-    }
-  }
-
-  if (parsed.data.chapterId) {
-    const [{ data: targetMasjid }, { data: existingPending }] = await Promise.all([
-      supabase
-        .from("chapters")
-        .select("id, status")
-        .eq("id", parsed.data.chapterId)
-        .maybeSingle(),
-      supabase
-        .from("join_requests")
-        .select("id")
-        .eq("applicant_id", session.userId)
-        .eq("chapter_id", parsed.data.chapterId)
-        .eq("status", "pending")
-        .maybeSingle(),
-    ]);
-
-    if (!targetMasjid || targetMasjid.status !== "active") {
-      return {
-        error:
-          "This Masjid is not currently approved or accepting new membership requests.",
-      };
-    }
-
-    if (existingPending) {
-      return {
-        error:
-          "You already have a pending request for this Masjid. You can check or cancel it in Settings.",
-      };
-    }
-  }
-
-  const { error } = await supabase.from("join_requests").insert({
-    applicant_id: session.userId,
-    request_type: parsed.data.requestType,
-    applicant_name: parsed.data.applicantName,
-    email: parsed.data.email,
-    phone: parsed.data.phone || null,
-    district: parsed.data.district,
-    area: parsed.data.area,
-    chapter_id: parsed.data.chapterId || null,
-    proposed_chapter_name: parsed.data.proposedChapterName || null,
-    guardian_relationship: parsed.data.guardianRelationship || null,
-    guardian_consent: parsed.data.guardianConsent,
-    notes: parsed.data.notes || null,
-  });
-
-  if (error) {
-    return {
-      error: "Unable to submit your request right now. Please try again.",
-    };
+  if (result.error) {
+    return { error: result.error };
   }
 
   revalidatePath("/settings");
@@ -162,6 +80,7 @@ export async function submitJoinRequestAction(
 
   return {
     success:
+      result.success ??
       "JazākAllāhu Khayran. Your application has been received. You can track its status in Settings, and you will be notified once reviewed.",
   };
 }

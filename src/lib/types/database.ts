@@ -251,6 +251,13 @@ export interface CloudinaryUsageSnapshot {
   raw_payload: Record<string, unknown>;
 }
 
+export type ReactionType =
+  | "heart"
+  | "dua"
+  | "mashaallah"
+  | "subhanallah"
+  | "ameen";
+
 export interface Post {
   id: string;
   author_id: string;
@@ -270,8 +277,10 @@ export interface Post {
   chapter?: Pick<Chapter, "id" | "slug" | "name" | "district"> | null;
   images?: PostImage[];
   reaction_count?: number;
+  reaction_counts?: Partial<Record<ReactionType, number>>;
   comment_count?: number;
   viewer_has_reacted?: boolean;
+  viewer_reaction?: ReactionType | null;
 }
 
 export interface CommentItem {

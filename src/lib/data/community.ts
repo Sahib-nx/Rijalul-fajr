@@ -12,6 +12,7 @@ import type {
   Post,
   PostCategory,
   PublicProfile,
+  ReactionType,
 } from "@/lib/types/database";
 import { POST_CATEGORY_LABELS } from "@/lib/constants/post-categories";
 import {
@@ -33,6 +34,71 @@ const buildPostFeedColumns = (imageCols: string) =>
 const POST_FEED_COLUMNS = buildPostFeedColumns(POST_IMAGE_COLUMNS);
 const POST_FEED_COLUMNS_LEGACY = buildPostFeedColumns(POST_IMAGE_COLUMNS_LEGACY);
 
+const VALID_REACTION_TYPES = new Set<ReactionType>([
+  "heart",
+  "dua",
+  "mashaallah",
+  "subhanallah",
+  "ameen",
+]);
+
+function normalizeReactionType(val: unknown): ReactionType {
+  return typeof val === "string" && VALID_REACTION_TYPES.has(val as ReactionType)
+    ? (val as ReactionType)
+    : "heart";
+}
+
+async function fetchReactionsBreakdown(
+  supabase: SupabaseClient,
+  postIds: string[],
+  viewerId?: string | null
+): Promise<{
+  counts: Map<string, number>;
+  breakdown: Map<string, Partial<Record<ReactionType, number>>>;
+  viewerReacted: Set<string>;
+  viewerReaction: Map<string, ReactionType>;
+}> {
+  let rows: Array<{
+    post_id: string;
+    profile_id: string;
+    reaction_type?: string | null;
+  }> = [];
+
+  const withTypeRes = await supabase
+    .from("reactions")
+    .select("post_id, profile_id, reaction_type")
+    .in("post_id", postIds);
+
+  if (withTypeRes.error && isMissingColumnError(withTypeRes.error)) {
+    const legacyRes = await supabase
+      .from("reactions")
+      .select("post_id, profile_id")
+      .in("post_id", postIds);
+    rows = (legacyRes.data ?? []) as typeof rows;
+  } else {
+    rows = (withTypeRes.data ?? []) as typeof rows;
+  }
+
+  const counts = new Map<string, number>();
+  const breakdown = new Map<string, Partial<Record<ReactionType, number>>>();
+  const viewerReacted = new Set<string>();
+  const viewerReaction = new Map<string, ReactionType>();
+
+  for (const r of rows) {
+    const kind = normalizeReactionType(r.reaction_type);
+    counts.set(r.post_id, (counts.get(r.post_id) ?? 0) + 1);
+    const mapForPost = breakdown.get(r.post_id) ?? {};
+    mapForPost[kind] = (mapForPost[kind] ?? 0) + 1;
+    breakdown.set(r.post_id, mapForPost);
+    if (viewerId && r.profile_id === viewerId) {
+      viewerReacted.add(r.post_id);
+      viewerReaction.set(r.post_id, kind);
+    }
+  }
+
+  return { counts, breakdown, viewerReacted, viewerReaction };
+}
+
 export async function queryCommunityFeedPostsWithClient(
   supabase: SupabaseClient,
   params: {
@@ -44,6 +110,7 @@ export async function queryCommunityFeedPostsWithClient(
     chapters: Chapter[];
     category?: string;
     page: number;
+    includeReactionBreakdown?: boolean;
   },
   urlDeps?: PublicMediaResolutionDeps
 ): Promise<{
@@ -112,31 +179,65 @@ export async function queryCommunityFeedPostsWithClient(
   const pagePosts = rows.slice(0, PAGE_SIZE);
   const postIds = pagePosts.map((p) => p.id);
 
-  const [hydrated, engagementRpc] = await Promise.all([
-    hydratePublicPosts(supabase, pagePosts, urlDeps),
-    supabase.rpc("get_post_engagement_counts", { p_post_ids: postIds }),
-  ]);
+  if (postIds.length === 0) {
+    return { posts: [], hasMore: false };
+  }
 
   const reactionCounts = new Map<string, number>();
   const commentCounts = new Map<string, number>();
   const viewerReacted = new Set<string>();
+  let reactionBreakdown: Map<string, Partial<Record<ReactionType, number>>> | undefined;
+  let viewerReactionMap: Map<string, ReactionType> | undefined;
 
-  if (!engagementRpc.error && Array.isArray(engagementRpc.data)) {
-    for (const row of engagementRpc.data as Array<{
-      post_id: string;
-      reaction_count: number | string;
-      comment_count: number | string;
-      viewer_has_reacted: boolean;
-    }>) {
-      reactionCounts.set(row.post_id, Number(row.reaction_count) || 0);
-      commentCounts.set(row.post_id, Number(row.comment_count) || 0);
-      if (row.viewer_has_reacted) {
-        viewerReacted.add(row.post_id);
-      }
+  let hydrated: Post[];
+
+  if (params.includeReactionBreakdown) {
+    const [hydratedList, reactionMeta, commentsRes] = await Promise.all([
+      hydratePublicPosts(supabase, pagePosts, urlDeps),
+      fetchReactionsBreakdown(supabase, postIds, params.viewerId),
+      supabase
+        .from("comments")
+        .select("post_id")
+        .in("post_id", postIds)
+        .eq("status", "approved"),
+    ]);
+    hydrated = hydratedList;
+    reactionBreakdown = reactionMeta.breakdown;
+    viewerReactionMap = reactionMeta.viewerReaction;
+    for (const [pid, cnt] of reactionMeta.counts.entries()) {
+      reactionCounts.set(pid, cnt);
+    }
+    for (const pid of reactionMeta.viewerReacted) {
+      viewerReacted.add(pid);
+    }
+    for (const c of commentsRes.data ?? []) {
+      commentCounts.set(
+        c.post_id,
+        (commentCounts.get(c.post_id) ?? 0) + 1
+      );
     }
   } else {
-    const [{ data: reactionsData }, { data: commentsData }] = await Promise.all(
-      [
+    const [hydratedList, engagementRpc] = await Promise.all([
+      hydratePublicPosts(supabase, pagePosts, urlDeps),
+      supabase.rpc("get_post_engagement_counts", { p_post_ids: postIds }),
+    ]);
+    hydrated = hydratedList;
+
+    if (!engagementRpc.error && Array.isArray(engagementRpc.data)) {
+      for (const row of engagementRpc.data as Array<{
+        post_id: string;
+        reaction_count: number | string;
+        comment_count: number | string;
+        viewer_has_reacted: boolean;
+      }>) {
+        reactionCounts.set(row.post_id, Number(row.reaction_count) || 0);
+        commentCounts.set(row.post_id, Number(row.comment_count) || 0);
+        if (row.viewer_has_reacted) {
+          viewerReacted.add(row.post_id);
+        }
+      }
+    } else {
+      const [{ data: reactionsData }, { data: commentsData }] = await Promise.all([
         supabase
           .from("reactions")
           .select("post_id, profile_id")
@@ -146,24 +247,16 @@ export async function queryCommunityFeedPostsWithClient(
           .select("post_id")
           .in("post_id", postIds)
           .eq("status", "approved"),
-      ]
-    );
-
-    for (const r of reactionsData ?? []) {
-      reactionCounts.set(
-        r.post_id,
-        (reactionCounts.get(r.post_id) ?? 0) + 1
-      );
-      if (params.viewerId && r.profile_id === params.viewerId) {
-        viewerReacted.add(r.post_id);
+      ]);
+      for (const r of reactionsData ?? []) {
+        reactionCounts.set(r.post_id, (reactionCounts.get(r.post_id) ?? 0) + 1);
+        if (params.viewerId && r.profile_id === params.viewerId) {
+          viewerReacted.add(r.post_id);
+        }
       }
-    }
-
-    for (const c of commentsData ?? []) {
-      commentCounts.set(
-        c.post_id,
-        (commentCounts.get(c.post_id) ?? 0) + 1
-      );
+      for (const c of commentsData ?? []) {
+        commentCounts.set(c.post_id, (commentCounts.get(c.post_id) ?? 0) + 1);
+      }
     }
   }
 
@@ -171,8 +264,14 @@ export async function queryCommunityFeedPostsWithClient(
     posts: hydrated.map((p) => ({
       ...p,
       reaction_count: reactionCounts.get(p.id) ?? 0,
+      ...(reactionBreakdown
+        ? { reaction_counts: reactionBreakdown.get(p.id) ?? {} }
+        : {}),
       comment_count: commentCounts.get(p.id) ?? 0,
       viewer_has_reacted: viewerReacted.has(p.id),
+      ...(viewerReactionMap
+        ? { viewer_reaction: viewerReactionMap.get(p.id) ?? null }
+        : {}),
     })),
     hasMore,
   };
@@ -342,8 +441,8 @@ export async function getCommunityFeed(params: {
   };
 }
 
-async function fetchPostCommentsWithClient(
-  supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>,
+export async function fetchPostCommentsWithClient(
+  supabase: SupabaseClient,
   postId: string
 ): Promise<CommentItem[]> {
   const { data, error } = await supabase
@@ -497,9 +596,9 @@ export async function getPostByIdWithClient(
 
   if (!data) return null;
 
-  const [hydratedList, { data: reactionsData }, comments] = await Promise.all([
+  const [hydratedList, reactionMeta, comments] = await Promise.all([
     hydratePublicPosts(supabase, [data as unknown as Post], urlDeps),
-    supabase.from("reactions").select("profile_id").eq("post_id", postId),
+    fetchReactionsBreakdown(supabase, [postId], viewerId),
     fetchPostCommentsWithClient(supabase, postId),
   ]);
 
@@ -509,11 +608,11 @@ export async function getPostByIdWithClient(
   return {
     post: {
       ...post,
-      reaction_count: (reactionsData ?? []).length,
+      reaction_count: reactionMeta.counts.get(postId) ?? 0,
+      reaction_counts: reactionMeta.breakdown.get(postId) ?? {},
       comment_count: comments.length,
-      viewer_has_reacted: Boolean(
-        viewerId && (reactionsData ?? []).some((r) => r.profile_id === viewerId)
-      ),
+      viewer_has_reacted: reactionMeta.viewerReacted.has(postId),
+      viewer_reaction: reactionMeta.viewerReaction.get(postId) ?? null,
     },
     comments,
     isPreview: false,

@@ -44,6 +44,20 @@ export function SafeCommunityImage({
     );
   }
 
+function isNextImageOptimizableHost(src: string): boolean {
+  if (!src.startsWith("http")) return true;
+  try {
+    const host = new URL(src).hostname.toLowerCase();
+    return (
+      host.endsWith(".supabase.co") ||
+      host.endsWith(".supabase.in") ||
+      host === "res.cloudinary.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
   return (
     <Image
       src={src}
@@ -51,7 +65,7 @@ export function SafeCommunityImage({
       fill
       sizes={sizes}
       loading={loading}
-      unoptimized={src.startsWith("http")}
+      unoptimized={!isNextImageOptimizableHost(src)}
       onError={() => setErrorSrc(src)}
       className={className}
     />

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { getSessionContext } from "@/lib/auth/session";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireActiveMemberFromRequest } from "@/lib/auth/request-auth";
 import { detectImageMimeFromBytes } from "@/lib/media/media-service";
 
 const MAX_CURATED_BYTES = 10 * 1024 * 1024; // 10 MB (matches curated-assets bucket)
@@ -50,32 +49,21 @@ function isOwnedPdfObjectPath(objectPath: string, userId: string): boolean {
 
 export async function POST(request: Request) {
   try {
-    const session = await getSessionContext();
-    if (
-      !session ||
-      session.profile.status !== "active" ||
-      !["chapter_coordinator", "moderator", "super_admin"].includes(
-        session.profile.role
-      )
-    ) {
-      return NextResponse.json(
-        { error: "Authorized coordinator or admin access required." },
-        { status: 403 }
-      );
+    const auth = await requireActiveMemberFromRequest(request, {
+      allowedRoles: ["chapter_coordinator", "moderator", "super_admin"],
+      restrictedMessage: "Authorized coordinator or admin access required.",
+    });
+    if (!auth.ok) {
+      return auth.response;
     }
 
-    const supabase = await createSupabaseServerClient();
-    if (!supabase) {
-      return NextResponse.json(
-        { error: "Storage backend not configured." },
-        { status: 503 }
-      );
-    }
+    const session = auth.context;
+    const supabase = session.supabase;
 
     const contentTypeHeader =
       request.headers.get("content-type")?.toLowerCase() ?? "";
 
-    // JSON flow: signed direct-to-Supabase upload (bypasses Vercel 4.5 MB body limit)
+    // JSON flow: signed direct-to-Supabase upload OR base64 PDF upload
     if (contentTypeHeader.includes("application/json")) {
       const body = (await request.json().catch(() => null)) as {
         action?: unknown;
@@ -83,6 +71,7 @@ export async function POST(request: Request) {
         fileSize?: unknown;
         mimeType?: unknown;
         objectPath?: unknown;
+        fileBase64?: unknown;
       } | null;
 
       if (!body || body.kind !== "resource_document") {
@@ -90,6 +79,48 @@ export async function POST(request: Request) {
           { error: "Invalid curated upload request." },
           { status: 400 }
         );
+      }
+
+      if (body.action === "upload_pdf_base64") {
+        const rawB64 = typeof body.fileBase64 === "string" ? body.fileBase64.trim() : "";
+        const cleaned = rawB64.replace(/^data:[^;]+;base64,/, "");
+        if (!cleaned || cleaned.length > Math.ceil((MAX_CURATED_BYTES * 4) / 3) + 64) {
+          return NextResponse.json(
+            { error: "PDF document must be between 1 byte and 10 MB." },
+            { status: 400 }
+          );
+        }
+        const bytes = Buffer.from(cleaned, "base64");
+        if (bytes.length === 0 || bytes.length > MAX_CURATED_BYTES) {
+          return NextResponse.json(
+            { error: "PDF document must be between 1 byte and 10 MB." },
+            { status: 400 }
+          );
+        }
+        if (!isPdfBytes(bytes)) {
+          return NextResponse.json(
+            { error: "Resource documents must be valid PDF files." },
+            { status: 400 }
+          );
+        }
+        const objectPath = `${PDF_PATH_PREFIX}${session.userId}/${crypto.randomUUID()}.pdf`;
+        const { error: upErr } = await supabase.storage
+          .from("curated-assets")
+          .upload(objectPath, bytes, {
+            contentType: "application/pdf",
+            cacheControl: "31536000",
+            upsert: false,
+          });
+        if (upErr) {
+          return NextResponse.json(
+            { error: `Upload failed: ${upErr.message}` },
+            { status: 400 }
+          );
+        }
+        const { data: pubData } = supabase.storage
+          .from("curated-assets")
+          .getPublicUrl(objectPath);
+        return NextResponse.json({ publicUrl: pubData.publicUrl });
       }
 
       if (body.action === "sign") {

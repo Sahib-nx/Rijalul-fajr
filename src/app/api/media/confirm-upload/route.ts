@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSessionContext } from "@/lib/auth/session";
+import { requireActiveMemberFromRequest } from "@/lib/auth/request-auth";
 import { curatedConfirmUploadSchema } from "@/lib/validations/schemas";
 import {
   assertCanManageCuratedMedia,
@@ -9,13 +9,13 @@ import {
 
 export async function POST(request: Request) {
   try {
-    const session = await getSessionContext();
-    if (!session) {
-      return NextResponse.json(
-        { error: "Authentication required." },
-        { status: 401 }
-      );
+    const auth = await requireActiveMemberFromRequest(request, {
+      allowedRoles: ["chapter_coordinator", "moderator", "super_admin"],
+    });
+    if (!auth.ok) {
+      return auth.response;
     }
+    const session = auth.context;
 
     // Route-level enforcement before body parsing (mirrored inside confirmCuratedUploadIntent)
     assertCanManageCuratedMedia({

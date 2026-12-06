@@ -1,0 +1,889 @@
+import { getPublicEnv } from "@/lib/env";
+import { readUriBase64 } from "@/lib/media-processor";
+import { supabase } from "@/lib/supabase";
+import type {
+  AccountStatus,
+  AdminCommentItem,
+  AdminModerationLog,
+  AdminOverviewMetrics,
+  Chapter,
+  CommentItem,
+  ContactMessageItem,
+  ContactMessageReply,
+  EventItem,
+  EventRegistrationAdminItem,
+  EventStatus,
+  FeedFilter,
+  GalleryPhotoItem,
+  JoinRequestItem,
+  JoinRequestType,
+  ModerationStatus,
+  Post,
+  Profile,
+  ReportItem,
+  ReportStatus,
+  ResourceItem,
+  ResourceType,
+  UserRole,
+} from "@/types/database";
+
+export class ApiHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly textOnlyAllowed?: boolean;
+
+  constructor(
+    status: number,
+    message: string,
+    opts?: { code?: string; textOnlyAllowed?: boolean }
+  ) {
+    super(message);
+    this.name = "ApiHttpError";
+    this.status = status;
+    this.code = opts?.code;
+    this.textOnlyAllowed = opts?.textOnlyAllowed;
+  }
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+async function apiFetch<T>(
+  path: string,
+  options: {
+    method?: "GET" | "POST" | "PATCH" | "DELETE";
+    body?: unknown;
+    formData?: FormData;
+    requireAuth?: boolean;
+    timeoutMs?: number;
+  } = {}
+): Promise<T> {
+  const { apiBaseUrl } = getPublicEnv();
+  const url = `${apiBaseUrl}${path}`;
+  const timeoutMs = options.timeoutMs ?? 15000;
+
+  const perform = async (token: string | null): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    if (options.body !== undefined && !options.formData) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    try {
+      return await fetch(url, {
+        method: options.method ?? "GET",
+        headers,
+        body: options.formData
+          ? options.formData
+          : options.body !== undefined
+          ? JSON.stringify(options.body)
+          : undefined,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let token = await getAccessToken();
+  if (options.requireAuth && !token) {
+    throw new ApiHttpError(401, "Please sign in to continue.");
+  }
+
+  let response: Response;
+  try {
+    response = await perform(token);
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiHttpError(408, "Request timed out. Please check your connection.");
+    }
+    throw new ApiHttpError(
+      0,
+      `Unable to reach Rijāl al-Fajr server (${apiBaseUrl}). Check your connection and API URL.`
+    );
+  }
+
+  // Refresh expired access token once on 401 and retry
+  if (response.status === 401 && token) {
+    try {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      const nextToken = refreshed.session?.access_token ?? null;
+      if (nextToken && nextToken !== token) {
+        token = nextToken;
+        response = await perform(token);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new ApiHttpError(408, "Request timed out. Please check your connection.");
+      }
+      throw new ApiHttpError(
+        0,
+        `Unable to reach Rijāl al-Fajr server (${apiBaseUrl}). Check your connection and API URL.`
+      );
+    }
+  }
+
+  const rawText = await response.text().catch(() => "");
+  let parsed: Record<string, unknown> = {};
+  if (rawText) {
+    try {
+      const json = JSON.parse(rawText);
+      if (json && typeof json === "object" && !Array.isArray(json)) {
+        parsed = json as Record<string, unknown>;
+      }
+    } catch {
+      parsed = {};
+    }
+  }
+
+  if (!response.ok) {
+    const trimmed = rawText.trim();
+    const isHtml =
+      trimmed.startsWith("<!DOCTYPE") ||
+      trimmed.startsWith("<html") ||
+      trimmed.startsWith("<");
+    const fallbackMsg =
+      !isHtml && trimmed.length > 0 && trimmed.length <= 180
+        ? `Server error (HTTP ${response.status}): ${trimmed}`
+        : `Server error (HTTP ${response.status}). Please try again.`;
+
+    throw new ApiHttpError(
+      response.status,
+      typeof parsed.error === "string" ? parsed.error : fallbackMsg,
+      {
+        code: typeof parsed.code === "string" ? parsed.code : undefined,
+        textOnlyAllowed:
+          typeof parsed.textOnlyAllowed === "boolean"
+            ? parsed.textOnlyAllowed
+            : undefined,
+      }
+    );
+  }
+
+  return parsed as T;
+}
+
+export async function fetchMobileFeed(params: {
+  tab: FeedFilter;
+  chapterSlug?: string;
+  category?: string;
+  page?: number;
+}): Promise<{
+  posts: Post[];
+  hasMore: boolean;
+  chapters: Chapter[];
+  activeChapter: Chapter | null;
+  joinedChapterIds: string[];
+}> {
+  const qs = new URLSearchParams();
+  qs.set("tab", params.tab);
+  if (params.chapterSlug) qs.set("chapterSlug", params.chapterSlug);
+  if (params.category) qs.set("category", params.category);
+  if (params.page && params.page > 1) qs.set("page", String(params.page));
+
+  return apiFetch(`/api/mobile/feed?${qs.toString()}`);
+}
+
+export async function fetchMobilePostDetail(postId: string): Promise<{
+  post: Post;
+  comments: CommentItem[];
+}> {
+  return apiFetch(`/api/mobile/posts/${encodeURIComponent(postId)}`);
+}
+
+export async function fetchMobileGallery(params: {
+  chapterSlug?: string;
+  category?: string;
+  dateRange?: string;
+  page?: number;
+}): Promise<{
+  photos: GalleryPhotoItem[];
+  totalCount: number;
+  hasMore: boolean;
+  chapters: Chapter[];
+}> {
+  const qs = new URLSearchParams();
+  if (params.chapterSlug) qs.set("chapterSlug", params.chapterSlug);
+  if (params.category) qs.set("category", params.category);
+  if (params.dateRange) qs.set("dateRange", params.dateRange);
+  if (params.page && params.page > 1) qs.set("page", String(params.page));
+
+  return apiFetch(`/api/mobile/gallery?${qs.toString()}`);
+}
+
+export async function fetchPostCommentsApi(
+  postId: string
+): Promise<{ comments: CommentItem[] }> {
+  return apiFetch(`/api/posts/${encodeURIComponent(postId)}/comments`);
+}
+
+export async function postCommentApi(
+  postId: string,
+  content: string
+): Promise<{ ok: true; comment: CommentItem }> {
+  return apiFetch(`/api/posts/${encodeURIComponent(postId)}/comments`, {
+    method: "POST",
+    body: { content },
+    requireAuth: true,
+  });
+}
+
+export async function deleteOwnPostApi(postId: string): Promise<{
+  ok: true;
+  deletedImmediatelyCount: number;
+  queuedCleanupCount: number;
+}> {
+  return apiFetch(`/api/posts/${encodeURIComponent(postId)}`, {
+    method: "DELETE",
+    requireAuth: true,
+    timeoutMs: 25000,
+  });
+}
+
+export interface MediaUploadStatus {
+  uploadAllowed: boolean;
+  blockedReason: string | null;
+  warningMessage: string | null;
+  quotaUsedBytes: number;
+  quotaLimitBytes: number;
+  maxImagesPerPost: number;
+  maxFileBytes: number;
+}
+
+export async function fetchMediaUploadStatus(): Promise<MediaUploadStatus> {
+  return apiFetch("/api/media/upload-status", { requireAuth: true });
+}
+
+export async function uploadPendingPostImageApi(params: {
+  postId: string;
+  displayOrder: number;
+  width: number;
+  height: number;
+  sha256: string;
+  thumbSha256: string;
+  mainUri: string;
+  thumbUri: string;
+}): Promise<{
+  ok: true;
+  path: string;
+  fileSizeBytes: number;
+  sha256Hash: string;
+  usageWarning: string | null;
+}> {
+  const [mainBase64, thumbBase64] = await Promise.all([
+    readUriBase64(params.mainUri),
+    readUriBase64(params.thumbUri),
+  ]);
+
+  return apiFetch("/api/media/upload", {
+    method: "POST",
+    body: {
+      postId: params.postId,
+      displayOrder: params.displayOrder,
+      ...(Number.isFinite(params.width) && params.width > 0
+        ? { width: Math.round(params.width) }
+        : {}),
+      ...(Number.isFinite(params.height) && params.height > 0
+        ? { height: Math.round(params.height) }
+        : {}),
+      sha256: params.sha256,
+      thumbSha256: params.thumbSha256,
+      mainBase64,
+      thumbBase64,
+      mainMime: "image/webp",
+      thumbMime: "image/webp",
+    },
+    requireAuth: true,
+    timeoutMs: 45000,
+  });
+}
+
+export async function submitJoinRequestApi(input: {
+  requestType: JoinRequestType;
+  applicantName: string;
+  email: string;
+  phone?: string;
+  district: string;
+  area: string;
+  chapterId?: string;
+  guardianRelationship?: string;
+  guardianConsent?: boolean;
+  notes?: string;
+}): Promise<{ ok: true; message: string }> {
+  return apiFetch("/api/masjids/join-request", {
+    method: "POST",
+    body: input,
+    requireAuth: true,
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Role-Based Admin Endpoints (Server-Side Verified)
+// -----------------------------------------------------------------------------
+
+export interface AdminOverviewResponse {
+  role: UserRole;
+  metrics?: AdminOverviewMetrics;
+  recentLogs?: AdminModerationLog[];
+  coordinatorSummary?: {
+    masjidCount: number;
+    memberCount: number;
+    announcementCount: number;
+    masjids: Chapter[];
+  };
+}
+
+export async function fetchAdminOverviewApi(): Promise<AdminOverviewResponse> {
+  return apiFetch("/api/mobile/admin/overview", { requireAuth: true });
+}
+
+export async function fetchAdminPostsApi(
+  status: ModerationStatus
+): Promise<{ posts: Post[]; status: ModerationStatus }> {
+  return apiFetch(`/api/mobile/admin/posts?status=${encodeURIComponent(status)}`, {
+    requireAuth: true,
+  });
+}
+
+export async function moderatePostAdminApi(params: {
+  postId: string;
+  decision: "approved" | "rejected" | "removed";
+  reason?: string;
+}): Promise<{ ok: true; warning: string | null }> {
+  return apiFetch(
+    `/api/mobile/admin/posts/${encodeURIComponent(params.postId)}/moderate`,
+    {
+      method: "POST",
+      body: { decision: params.decision, reason: params.reason },
+      requireAuth: true,
+      timeoutMs: 30000,
+    }
+  );
+}
+
+export interface AdminMasjidsResponse {
+  chapters: Chapter[];
+  coordinators: Profile[];
+  joinRequests: JoinRequestItem[];
+  chapterMembers: Array<{
+    id: string;
+    chapter_id: string;
+    profile_id: string;
+    joined_at: string;
+    display_name: string;
+    district: string | null;
+  }>;
+  announcements: Array<{
+    id: string;
+    chapter_id: string;
+    content: string;
+    status: string;
+    created_at: string;
+  }>;
+  totalMembershipCount: number;
+}
+
+export async function fetchAdminMasjidsApi(): Promise<AdminMasjidsResponse> {
+  return apiFetch("/api/mobile/admin/masjids", { requireAuth: true });
+}
+
+export async function reviewMasjidAdminApi(params: {
+  chapterId: string;
+  decision: "approved" | "rejected";
+  reviewNote?: string;
+  assignSubmitterAsCoordinator?: boolean;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/masjids/${encodeURIComponent(params.chapterId)}/review`,
+    {
+      method: "POST",
+      body: {
+        decision: params.decision,
+        reviewNote: params.reviewNote,
+        assignSubmitterAsCoordinator: params.assignSubmitterAsCoordinator,
+      },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function toggleMasjidStatusAdminApi(params: {
+  chapterId: string;
+  status: "active" | "suspended";
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/masjids/${encodeURIComponent(params.chapterId)}/review`,
+    {
+      method: "POST",
+      body: { action: "toggle_status", status: params.status },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function publishAnnouncementAdminApi(params: {
+  chapterId: string;
+  content: string;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/masjids/${encodeURIComponent(params.chapterId)}/announcements`,
+    {
+      method: "POST",
+      body: { content: params.content },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function reviewJoinRequestAdminApi(params: {
+  requestId: string;
+  decision: "approved" | "rejected";
+  reviewNote?: string;
+}): Promise<{ ok: true; autoEnrolled: boolean }> {
+  return apiFetch(
+    `/api/mobile/admin/join-requests/${encodeURIComponent(params.requestId)}/review`,
+    {
+      method: "POST",
+      body: { decision: params.decision, reviewNote: params.reviewNote },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function fetchAdminReportsApi(): Promise<{
+  reports: ReportItem[];
+}> {
+  return apiFetch("/api/mobile/admin/reports", { requireAuth: true });
+}
+
+export async function resolveReportAdminApi(params: {
+  reportId: string;
+  status: "under_review" | "resolved" | "dismissed" | ReportStatus;
+  resolutionNote?: string;
+  removeTargetContent?: boolean;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/reports/${encodeURIComponent(params.reportId)}/resolve`,
+    {
+      method: "POST",
+      body: {
+        status: params.status,
+        resolutionNote: params.resolutionNote ?? "",
+        removeTargetContent: params.removeTargetContent,
+      },
+      requireAuth: true,
+      timeoutMs: 25000,
+    }
+  );
+}
+
+export async function fetchAdminMembersApi(params?: {
+  search?: string;
+  role?: string;
+  status?: string;
+  page?: number;
+}): Promise<{
+  members: Profile[];
+  totalCount: number;
+  hasMore: boolean;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.search) qs.set("search", params.search);
+  if (params?.role) qs.set("role", params.role);
+  if (params?.status) qs.set("status", params.status);
+  if (params?.page && params.page > 1) qs.set("page", String(params.page));
+  const query = qs.toString();
+  return apiFetch(`/api/mobile/admin/members${query ? `?${query}` : ""}`, {
+    requireAuth: true,
+  });
+}
+
+export async function updateMemberAdminApi(params: {
+  memberId: string;
+  role?: UserRole;
+  status?: AccountStatus;
+  reason?: string;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/members/${encodeURIComponent(params.memberId)}`,
+    {
+      method: "PATCH",
+      body: {
+        ...(params.role !== undefined ? { role: params.role } : {}),
+        ...(params.status !== undefined ? { status: params.status } : {}),
+        ...(params.reason !== undefined ? { reason: params.reason } : {}),
+      },
+      requireAuth: true,
+    }
+  );
+}
+
+// -----------------------------------------------------------------------------
+// Contact, Masjid Registration, Events, Resources, Inbox & Moderation APIs
+// -----------------------------------------------------------------------------
+
+export async function submitContactMessageApi(input: {
+  senderName: string;
+  email: string;
+  district?: string;
+  subject: string;
+  message: string;
+  idempotencyKey?: string;
+  formStartedAt?: number;
+}): Promise<{
+  ok: true;
+  success: string;
+  referenceId?: string;
+  submittedAt?: string;
+  duplicate?: boolean;
+}> {
+  return apiFetch("/api/mobile/contact", {
+    method: "POST",
+    body: {
+      ...input,
+      website: "",
+    },
+    timeoutMs: 25000,
+  });
+}
+
+export async function submitMasjidRegistrationApi(input: {
+  masjidName: string;
+  area: string;
+  district: string;
+  address?: string;
+  landmark?: string;
+  description?: string;
+  representativeName: string;
+  representativePhone: string;
+  representativeEmail: string;
+  authorizationConfirmed: boolean;
+}): Promise<{ ok: true; chapterId: string }> {
+  return apiFetch("/api/mobile/masjids/register", {
+    method: "POST",
+    body: input,
+    requireAuth: true,
+    timeoutMs: 20000,
+  });
+}
+
+export async function uploadCuratedEventCoverMobileApi(params: {
+  uri: string;
+  overrideUsageGuard?: boolean;
+  overrideReason?: string;
+}): Promise<{ url: string; assetId: string; warning: string | null }> {
+  const signRes = await apiFetch<{
+    intentId: string;
+    usageWarning?: string | null;
+    signedUpload: {
+      apiKey: string;
+      signature: string;
+      uploadUrl: string;
+      params: Record<string, string | number>;
+    };
+  }>("/api/media/sign-upload", {
+    method: "POST",
+    body: {
+      purpose: "event_cover",
+      overrideUsageGuard: Boolean(params.overrideUsageGuard),
+      overrideReason: params.overrideReason,
+    },
+    requireAuth: true,
+  });
+
+  const base64 = await readUriBase64(params.uri);
+  const { signedUpload } = signRes;
+  const cloudFd = new FormData();
+  cloudFd.append("file", `data:image/webp;base64,${base64}`);
+  cloudFd.append("api_key", signedUpload.apiKey);
+  cloudFd.append("signature", signedUpload.signature);
+  for (const [k, v] of Object.entries(signedUpload.params)) {
+    cloudFd.append(k, String(v));
+  }
+
+  const cloudController = new AbortController();
+  const cloudTimer = setTimeout(() => cloudController.abort(), 25_000);
+  let cloudRes: Response;
+  try {
+    cloudRes = await fetch(signedUpload.uploadUrl, {
+      method: "POST",
+      body: cloudFd,
+      signal: cloudController.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiHttpError(408, "Event cover upload timed out.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(cloudTimer);
+  }
+  const cloudJson = (await cloudRes.json().catch(() => ({}))) as {
+    version?: number;
+    signature?: string;
+    error?: { message?: string };
+  };
+  if (!cloudRes.ok || !cloudJson.version || !cloudJson.signature) {
+    throw new Error(
+      cloudJson.error?.message ?? "Direct Cloudinary upload failed."
+    );
+  }
+
+  const confirmRes = await apiFetch<{
+    asset: { id: string; secure_url: string };
+  }>("/api/media/confirm-upload", {
+    method: "POST",
+    body: {
+      intentId: signRes.intentId,
+      version: cloudJson.version,
+      signature: cloudJson.signature,
+    },
+    requireAuth: true,
+    timeoutMs: 25000,
+  });
+
+  return {
+    url: confirmRes.asset.secure_url,
+    assetId: confirmRes.asset.id,
+    warning: signRes.usageWarning ?? null,
+  };
+}
+
+export async function uploadResourcePdfMobileApi(params: {
+  uri: string;
+}): Promise<{ publicUrl: string }> {
+  const fileBase64 = await readUriBase64(params.uri);
+  return apiFetch("/api/admin/curated-upload", {
+    method: "POST",
+    body: {
+      action: "upload_pdf_base64",
+      kind: "resource_document",
+      fileBase64,
+    },
+    requireAuth: true,
+    timeoutMs: 45000,
+  });
+}
+
+export interface AdminEventsResponse {
+  events: EventItem[];
+  chapters: Chapter[];
+  registrations: EventRegistrationAdminItem[];
+}
+
+export async function fetchAdminEventsApi(): Promise<AdminEventsResponse> {
+  return apiFetch("/api/mobile/admin/events", { requireAuth: true });
+}
+
+export async function upsertEventAdminApi(input: {
+  id?: string;
+  title: string;
+  slug: string;
+  chapterId?: string;
+  summary: string;
+  description: string;
+  startsAt: string;
+  endsAt?: string;
+  locationSummary: string;
+  coverImageUrl?: string;
+  coverMediaAssetId?: string | null;
+  registrationRequired: boolean;
+  maxCapacity?: number;
+  status: EventStatus;
+  reminderDaysBefore?: number[];
+}): Promise<{ ok: true; eventId?: string; warning: string | null }> {
+  return apiFetch("/api/mobile/admin/events", {
+    method: "POST",
+    body: input,
+    requireAuth: true,
+    timeoutMs: 25000,
+  });
+}
+
+export async function toggleEventStatusAdminApi(params: {
+  eventId: string;
+  status: EventStatus;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/events/${encodeURIComponent(params.eventId)}`,
+    {
+      method: "PATCH",
+      body: { status: params.status },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function deleteEventAdminApi(
+  eventId: string
+): Promise<{ ok: true; warning: string | null }> {
+  return apiFetch(
+    `/api/mobile/admin/events/${encodeURIComponent(eventId)}`,
+    {
+      method: "DELETE",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function sendEventReminderAdminApi(params: {
+  eventId: string;
+  audience: "all_members" | "registered_only";
+  customNote?: string;
+}): Promise<{ ok: true; sentCount: number }> {
+  return apiFetch(
+    `/api/mobile/admin/events/${encodeURIComponent(params.eventId)}/reminder`,
+    {
+      method: "POST",
+      body: { audience: params.audience, customNote: params.customNote },
+      requireAuth: true,
+      timeoutMs: 25000,
+    }
+  );
+}
+
+export async function deleteEventRegistrationAdminApi(
+  registrationId: string
+): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/events/registrations/${encodeURIComponent(registrationId)}`,
+    {
+      method: "DELETE",
+      requireAuth: true,
+    }
+  );
+}
+
+export async function fetchAdminResourcesApi(): Promise<{
+  resources: ResourceItem[];
+}> {
+  return apiFetch("/api/mobile/admin/resources", { requireAuth: true });
+}
+
+export async function upsertResourceAdminApi(input: {
+  id?: string;
+  title: string;
+  slug: string;
+  summary: string;
+  content?: string;
+  resourceType: ResourceType;
+  externalUrl?: string;
+  documentUrl?: string;
+  sourceAttribution?: string;
+  isPublished: boolean;
+}): Promise<{ ok: true; resourceId?: string }> {
+  return apiFetch("/api/mobile/admin/resources", {
+    method: "POST",
+    body: input,
+    requireAuth: true,
+  });
+}
+
+export async function toggleResourcePublishAdminApi(params: {
+  resourceId: string;
+  isPublished: boolean;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/resources/${encodeURIComponent(params.resourceId)}`,
+    {
+      method: "PATCH",
+      body: { isPublished: params.isPublished },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function deleteResourceAdminApi(
+  resourceId: string
+): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/resources/${encodeURIComponent(resourceId)}`,
+    {
+      method: "DELETE",
+      requireAuth: true,
+    }
+  );
+}
+
+export interface AdminMessagesResponse {
+  messages: ContactMessageItem[];
+  unreadCount: number;
+  totalCount: number;
+  schemaReady: boolean;
+  emailConfigured: boolean;
+  missingEmailVars: string[];
+}
+
+export async function fetchAdminMessagesApi(): Promise<AdminMessagesResponse> {
+  return apiFetch("/api/mobile/admin/messages", { requireAuth: true });
+}
+
+export async function toggleContactMessageReadApi(params: {
+  messageId: string;
+  isRead: boolean;
+}): Promise<{ ok: true }> {
+  return apiFetch(
+    `/api/mobile/admin/messages/${encodeURIComponent(params.messageId)}`,
+    {
+      method: "PATCH",
+      body: { isRead: params.isRead },
+      requireAuth: true,
+    }
+  );
+}
+
+export async function replyContactMessageApi(params: {
+  messageId: string;
+  subject: string;
+  body: string;
+}): Promise<{ ok: true; reply?: ContactMessageReply }> {
+  return apiFetch(
+    `/api/mobile/admin/messages/${encodeURIComponent(params.messageId)}`,
+    {
+      method: "POST",
+      body: { action: "reply", subject: params.subject, body: params.body },
+      requireAuth: true,
+      timeoutMs: 25000,
+    }
+  );
+}
+
+export async function retryContactAdminEmailApi(
+  messageId: string
+): Promise<{ ok: true; status?: "sent" | "failed" }> {
+  return apiFetch(
+    `/api/mobile/admin/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: "POST",
+      body: { action: "retry_admin_email" },
+      requireAuth: true,
+      timeoutMs: 25000,
+    }
+  );
+}
+
+export async function fetchAdminModerationApi(): Promise<{
+  comments: AdminCommentItem[];
+  history: AdminModerationLog[];
+}> {
+  return apiFetch("/api/mobile/admin/moderation", { requireAuth: true });
+}
+
+export async function moderateCommentAdminApi(params: {
+  commentId: string;
+  status: "approved" | "removed";
+  reason?: string;
+}): Promise<{ ok: true }> {
+  return apiFetch("/api/mobile/admin/moderation", {
+    method: "POST",
+    body: params,
+    requireAuth: true,
+  });
+}
