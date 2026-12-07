@@ -16,6 +16,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ApiHttpError } from "@/lib/api-client";
 import { supabase } from "@/lib/supabase";
 import { useOtaUpdateBackgroundSync } from "@/lib/ota-updates";
+import { ApkUpdateProvider } from "@/providers/ApkUpdateProvider";
 import { AuthProvider } from "@/providers/AuthProvider";
 import { PushNotificationProvider } from "@/providers/PushNotificationProvider";
 import { ThemeProvider, useTheme } from "@/providers/ThemeProvider";
@@ -166,7 +167,9 @@ export default function RootLayout() {
           <ToastProvider>
             <AuthProvider>
               <PushNotificationProvider>
-                <DeepLinkAndNavigationShell />
+                <ApkUpdateProvider>
+                  <DeepLinkAndNavigationShell />
+                </ApkUpdateProvider>
               </PushNotificationProvider>
             </AuthProvider>
           </ToastProvider>

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
+  ArrowDownToLine,
   Bell,
   BookOpen,
   Calendar,
@@ -41,6 +42,7 @@ import type {
   PrayerCalcMethodId,
 } from "@/lib/islamic-time";
 import { profileUpdateSchema } from "@/lib/validations";
+import { useApkUpdate } from "@/providers/ApkUpdateProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { usePushNotifications } from "@/providers/PushNotificationProvider";
 import { type ThemeMode, useTheme } from "@/providers/ThemeProvider";
@@ -94,6 +96,16 @@ export default function SettingsScreen() {
     openSystemSettings,
   } = usePushNotifications();
   const { showToast } = useToast();
+  const {
+    installedInfo,
+    isChecking: apkUpdateChecking,
+    isDownloading: apkUpdateDownloading,
+    availableManifest,
+    lastCheckStatus,
+    lastCheckError,
+    checkManually: checkForApkUpdatesManually,
+    openPromptIfAvailable,
+  } = useApkUpdate();
   const router = useRouter();
 
   const updateProfile = useUpdateProfileMutation();
@@ -490,6 +502,95 @@ export default function SettingsScreen() {
         </View>
       </GlassCard>
 
+      {/* App Version & Updates */}
+      <Text
+        style={[
+          styles.groupEyebrow,
+          { color: colors.textMuted, fontFamily: FONT_FAMILIES.bodyBold },
+        ]}
+      >
+        APP VERSION &amp; UPDATES
+      </Text>
+      <GlassCard variant="surface" padding="md" style={styles.card}>
+        <View style={styles.updateHeaderRow}>
+          <ArrowDownToLine size={18} color={colors.primary} />
+          <View style={styles.switchCopy}>
+            <Text
+              style={[
+                styles.switchTitle,
+                { color: colors.textPrimary, fontFamily: FONT_FAMILIES.bodyBold },
+              ]}
+            >
+              Installed Binary
+            </Text>
+            <Text
+              style={[
+                styles.switchSub,
+                { color: colors.textMuted, fontFamily: FONT_FAMILIES.mono },
+              ]}
+            >
+              {installedInfo.versionCode !== null
+                ? `v${installedInfo.versionName} (Build ${installedInfo.versionCode})`
+                : `v${installedInfo.versionName} (Unavailable outside Android APK)`}
+            </Text>
+            <Text
+              style={[
+                styles.switchSub,
+                {
+                  color: availableManifest
+                    ? colors.primary
+                    : lastCheckStatus === "error"
+                    ? colors.danger
+                    : colors.textMuted,
+                  fontFamily: FONT_FAMILIES.body,
+                },
+              ]}
+            >
+              {apkUpdateDownloading
+                ? "Downloading APK update..."
+                : availableManifest
+                ? `Update available: v${availableManifest.version} (Build ${availableManifest.versionCode})`
+                : lastCheckStatus === "up_to_date"
+                ? "You are on the latest release."
+                : lastCheckError
+                ? lastCheckError
+                : "Check for newer signed APK releases."}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.updateActionRow}>
+          <Button
+            title={
+              apkUpdateDownloading
+                ? "View Download"
+                : apkUpdateChecking
+                ? "Checking..."
+                : "Check for App Updates"
+            }
+            variant={availableManifest ? "secondary" : "outline"}
+            size="sm"
+            loading={apkUpdateChecking}
+            onPress={() => {
+              if (apkUpdateDownloading) {
+                openPromptIfAvailable();
+              } else {
+                void checkForApkUpdatesManually();
+              }
+            }}
+            style={styles.updateButton}
+          />
+          {availableManifest && !apkUpdateDownloading ? (
+            <Button
+              title={`Update to ${availableManifest.version}`}
+              variant="primary"
+              size="sm"
+              onPress={openPromptIfAvailable}
+              style={styles.updateButton}
+            />
+          ) : null}
+        </View>
+      </GlassCard>
+
       {/* Stitch Quick Actions Drawer Preview Card */}
       <GlassCard variant="glass" padding="md" style={styles.card}>
         <View style={styles.drawerHeader}>
@@ -878,5 +979,18 @@ const styles = StyleSheet.create({
   bodyText: {
     fontSize: 14,
     lineHeight: 20,
+  },
+  updateHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.md,
+  },
+  updateActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: SPACING.sm,
+  },
+  updateButton: {
+    flexGrow: 1,
   },
 });
