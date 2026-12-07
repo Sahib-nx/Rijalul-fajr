@@ -25,7 +25,6 @@ import {
 } from "@/components/ui/StateViews";
 import { useGallery } from "@/hooks/useSupabaseQueries";
 import { POST_CATEGORY_OPTIONS } from "@/lib/constants";
-import { getErrorMessage } from "@/lib/format";
 import { useTheme } from "@/providers/ThemeProvider";
 import { RADII, SPACING } from "@/theme/tokens";
 import type { GalleryPhotoItem } from "@/types/database";
@@ -60,6 +59,8 @@ const GalleryTile = memo(function GalleryTile({
     <Pressable
       onPress={() => onPress(index)}
       onLongPress={() => onLongPress(photo.postId)}
+      accessibilityRole="button"
+      accessibilityLabel={`View photo from ${photo.chapter?.name ?? "Community"}. Long press to open post.`}
       style={[
         styles.tile,
         {
@@ -201,7 +202,7 @@ export default function GalleryScreen() {
     <GallerySkeleton count={6} />
   ) : galleryQuery.isError ? (
     <ErrorState
-      message={getErrorMessage(galleryQuery.error)}
+      error={galleryQuery.error}
       onRetry={() => galleryQuery.refetch()}
     />
   ) : (
@@ -279,10 +280,12 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: SPACING.sm + 2,
   },
   half: {
     flex: 1,
+    minWidth: 135,
   },
   columnRow: {
     gap: SPACING.sm + 2,
@@ -305,7 +308,7 @@ const styles = StyleSheet.create({
     left: 6,
     right: 6,
     bottom: 6,
-    backgroundColor: "rgba(7, 29, 22, 0.72)",
+    backgroundColor: "rgba(6, 11, 22, 0.74)",
     paddingHorizontal: SPACING.sm,
     paddingVertical: 3,
     borderRadius: RADII.sm,

@@ -17,6 +17,7 @@ import { ReportModal } from "@/components/community/ReportModal";
 import { AvatarInitials } from "@/components/ui/AvatarInitials";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { ErrorState } from "@/components/ui/StateViews";
 import {
   useAddCommentMutation,
   useDeleteCommentMutation,
@@ -47,7 +48,7 @@ export function CommentsModal({
   const { user, isActiveMember } = useAuth();
   const { showToast } = useToast();
 
-  const { data, isLoading, refetch } = usePostComments(postId, visible);
+  const { data, isLoading, isError, error, isRefetching, refetch } = usePostComments(postId, visible);
   const addComment = useAddCommentMutation(postId);
   const updateComment = useUpdateCommentMutation(postId);
   const deleteComment = useDeleteCommentMutation(postId);
@@ -126,7 +127,7 @@ export function CommentsModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -141,10 +142,15 @@ export function CommentsModal({
           ]}
         >
           <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.title, { color: colors.textPrimary }]}>
+            <Text style={[styles.title, { color: colors.heading }]}>
               Comments ({comments.length})
             </Text>
-            <Pressable onPress={onClose} hitSlop={10}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close comments"
+            >
               <X size={20} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -152,6 +158,10 @@ export function CommentsModal({
           {isLoading ? (
             <View style={styles.center}>
               <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : isError ? (
+            <View style={styles.listContent}>
+              <ErrorState error={error} onRetry={() => void refetch()} />
             </View>
           ) : (
             <FlatList
@@ -164,7 +174,7 @@ export function CommentsModal({
                 </Text>
               }
               onRefresh={refetch}
-              refreshing={false}
+              refreshing={isRefetching}
               renderItem={({ item }) => {
                 const isOwn = Boolean(user && item.author_id === user.id);
                 const isEditing = editingId === item.id;
@@ -211,13 +221,17 @@ export function CommentsModal({
                                 setEditingId(item.id);
                                 setEditingText(item.content);
                               }}
-                              hitSlop={8}
+                              hitSlop={10}
+                              accessibilityRole="button"
+                              accessibilityLabel="Edit comment"
                             >
                               <Pencil size={15} color={colors.textMuted} />
                             </Pressable>
                             <Pressable
                               onPress={() => confirmDelete(item)}
-                              hitSlop={8}
+                              hitSlop={10}
+                              accessibilityRole="button"
+                              accessibilityLabel="Delete comment"
                             >
                               <Trash2 size={15} color={colors.danger} />
                             </Pressable>
@@ -225,7 +239,9 @@ export function CommentsModal({
                         ) : isActiveMember ? (
                           <Pressable
                             onPress={() => setReportCommentId(item.id)}
-                            hitSlop={8}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="Report comment"
                           >
                             <Flag size={14} color={colors.textMuted} />
                           </Pressable>
@@ -298,9 +314,9 @@ export function CommentsModal({
                   accessibilityLabel="Post comment"
                 >
                   {addComment.isPending ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color={colors.textInverse} />
                   ) : (
-                    <Send size={18} color="#FFFFFF" />
+                    <Send size={18} color={colors.textInverse} />
                   )}
                 </Pressable>
               </View>
@@ -328,7 +344,6 @@ export function CommentsModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(7, 29, 22, 0.55)",
     justifyContent: "flex-end",
   },
   sheet: {

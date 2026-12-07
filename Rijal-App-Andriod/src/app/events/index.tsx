@@ -16,7 +16,6 @@ import { useEvents } from "@/hooks/useSupabaseQueries";
 import {
   formatEventDate,
   formatEventTime,
-  getErrorMessage,
 } from "@/lib/format";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, SPACING } from "@/theme/tokens";
@@ -105,7 +104,7 @@ export default function EventsScreen() {
         <CardListSkeleton count={3} />
       ) : eventsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(eventsQuery.error)}
+          error={eventsQuery.error}
           onRetry={() => eventsQuery.refetch()}
         />
       ) : upcoming.length === 0 && past.length === 0 ? (

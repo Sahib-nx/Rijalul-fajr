@@ -41,6 +41,7 @@ export function Input({
         placeholderTextColor={colors.textMuted}
         multiline={multiline}
         textAlignVertical={multiline ? "top" : "center"}
+        accessibilityLabel={props.accessibilityLabel ?? label ?? props.placeholder}
         style={[
           styles.input,
           {
@@ -58,6 +59,7 @@ export function Input({
       />
       {error ? (
         <Text
+          accessibilityLiveRegion="polite"
           style={[
             styles.feedback,
             { color: colors.danger, fontFamily: FONT_FAMILIES.body },

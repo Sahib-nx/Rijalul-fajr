@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ScreenWrapper } from "@/components/ui/ScreenWrapper";
-import { ErrorState, LoadingBlock } from "@/components/ui/StateViews";
+import {
+  ErrorState,
+  LoadingBlock,
+  NotFoundState,
+} from "@/components/ui/StateViews";
 import {
   useCancelJoinRequestMutation,
   useLeaveMasjidMutation,
@@ -92,14 +96,15 @@ export default function MasjidDetailScreen() {
 
       {detailQuery.isLoading ? (
         <LoadingBlock label="Loading Masjid details..." />
-      ) : detailQuery.isError || !detail ? (
+      ) : detailQuery.isError ? (
         <ErrorState
-          message={
-            detailQuery.error
-              ? getErrorMessage(detailQuery.error)
-              : "Masjid not found."
-          }
+          error={detailQuery.error}
           onRetry={() => detailQuery.refetch()}
+        />
+      ) : !detail ? (
+        <NotFoundState
+          title="Masjid not found"
+          message="This Masjid listing could not be found or is no longer active."
         />
       ) : (
         <View style={styles.stack}>
@@ -169,13 +174,26 @@ export default function MasjidDetailScreen() {
                   title="Cancel Pending Request"
                   variant="outline"
                   loading={cancelJoinRequest.isPending}
-                  onPress={async () => {
-                    try {
-                      await cancelJoinRequest.mutateAsync(pendingRequest.id);
-                      showToast("Join request cancelled.", "info");
-                    } catch (err) {
-                      showToast(getErrorMessage(err), "error");
-                    }
+                  onPress={() => {
+                    Alert.alert(
+                      "Cancel Join Request",
+                      `Cancel your pending membership request for ${detail.chapter.name}?`,
+                      [
+                        { text: "Keep Request", style: "cancel" },
+                        {
+                          text: "Cancel Request",
+                          style: "destructive",
+                          onPress: async () => {
+                            try {
+                              await cancelJoinRequest.mutateAsync(pendingRequest.id);
+                              showToast("Join request cancelled.", "info");
+                            } catch (err) {
+                              showToast(getErrorMessage(err), "error");
+                            }
+                          },
+                        },
+                      ]
+                    );
                   }}
                   fullWidth
                 />

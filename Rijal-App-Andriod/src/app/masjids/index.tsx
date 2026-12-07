@@ -10,16 +10,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import {
-  ChevronRight,
-  MapPin,
-  MoonStar,
-  Plus,
-  SlidersHorizontal,
-  UserPlus,
-  Users,
-} from "lucide-react-native";
+import { ChevronRight, MapPin, Plus, SlidersHorizontal, UserPlus, Users } from "lucide-react-native";
 import { Badge } from "@/components/ui/Badge";
+import { BrandEmblem } from "@/components/ui/BrandEmblem";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
@@ -32,11 +25,10 @@ import {
 } from "@/components/ui/StateViews";
 import { useMasjids, useUserMemberships } from "@/hooks/useSupabaseQueries";
 import { KASHMIR_DISTRICTS } from "@/lib/constants";
-import { getErrorMessage } from "@/lib/format";
 import { computeKashmirPrayerSummary } from "@/lib/islamic-time";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
-import { BRAND_PALETTE, FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
+import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
 import type { Chapter } from "@/types/database";
 
 const MasjidCard = memo(function MasjidCard({
@@ -44,7 +36,6 @@ const MasjidCard = memo(function MasjidCard({
   idx,
   isJoined,
   fajrAdhan,
-  isDark,
   colors,
   onPress,
 }: {
@@ -52,7 +43,6 @@ const MasjidCard = memo(function MasjidCard({
   idx: number;
   isJoined: boolean;
   fajrAdhan?: string;
-  isDark: boolean;
   colors: ReturnType<typeof useTheme>["colors"];
   onPress: (slug: string) => void;
 }) {
@@ -66,23 +56,31 @@ const MasjidCard = memo(function MasjidCard({
         <View
           style={[
             styles.cardBanner,
-            {
-              backgroundColor: isDark
-                ? BRAND_PALETTE.richGreen
-                : BRAND_PALETTE.petrolLacquer,
-            },
+            { backgroundColor: colors.heroSurface },
           ]}
         >
           <View style={styles.bannerCrest}>
-            <MoonStar size={72} color="rgba(214, 247, 232, 0.16)" />
+            <BrandEmblem
+              size={66}
+              variant="monochrome"
+              color={colors.heroTextSecondary}
+            />
           </View>
           <View style={styles.bannerBadges}>
-            <View style={styles.locationPill}>
-              <MapPin size={11} color={BRAND_PALETTE.mint} />
+            <View
+              style={[
+                styles.locationPill,
+                { backgroundColor: colors.heroPillBg },
+              ]}
+            >
+              <MapPin size={11} color={colors.heroTextSecondary} />
               <Text
                 style={[
                   styles.locationPillText,
-                  { fontFamily: FONT_FAMILIES.bodyBold },
+                  {
+                    color: colors.heroTextPrimary,
+                    fontFamily: FONT_FAMILIES.bodyBold,
+                  },
                 ]}
               >
                 {masjid.district} · {masjid.area}
@@ -99,7 +97,7 @@ const MasjidCard = memo(function MasjidCard({
                 style={[
                   styles.name,
                   {
-                    color: colors.primary,
+                    color: colors.heading,
                     fontFamily: FONT_FAMILIES.headline,
                   },
                 ]}
@@ -199,7 +197,7 @@ const MasjidCard = memo(function MasjidCard({
 });
 
 export default function MasjidsDirectoryScreen() {
-  const { colors, isDark, prayerMethod } = useTheme();
+  const { colors, prayerMethod } = useTheme();
   const { isAuthenticated } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -253,12 +251,11 @@ export default function MasjidsDirectoryScreen() {
         idx={index}
         isJoined={joinedIds.has(item.id)}
         fajrAdhan={fajrByDistrict.get(item.district)}
-        isDark={isDark}
         colors={colors}
         onPress={openMasjid}
       />
     ),
-    [joinedIds, fajrByDistrict, isDark, colors, openMasjid]
+    [joinedIds, fajrByDistrict, colors, openMasjid]
   );
 
   const headerComponent = (
@@ -384,7 +381,7 @@ export default function MasjidsDirectoryScreen() {
     <CardListSkeleton count={4} />
   ) : masjidsQuery.isError ? (
     <ErrorState
-      message={getErrorMessage(masjidsQuery.error)}
+      error={masjidsQuery.error}
       onRetry={() => masjidsQuery.refetch()}
     />
   ) : (
@@ -399,6 +396,11 @@ export default function MasjidsDirectoryScreen() {
     />
   );
 
+  const renderSeparator = useCallback(
+    () => <View style={styles.separator} />,
+    []
+  );
+
   return (
     <ScreenWrapper scroll={false}>
       <FlatList
@@ -407,7 +409,7 @@ export default function MasjidsDirectoryScreen() {
         renderItem={renderMasjidItem}
         ListHeaderComponent={headerComponent}
         ListEmptyComponent={emptyComponent}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ItemSeparatorComponent={renderSeparator}
         showsVerticalScrollIndicator={false}
         removeClippedSubviews
         initialNumToRender={6}
@@ -479,8 +481,9 @@ const styles = StyleSheet.create({
   },
   bannerCrest: {
     position: "absolute",
-    right: -6,
-    top: -6,
+    right: -4,
+    top: -4,
+    opacity: 0.14,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -500,10 +503,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.xs + 1,
     borderRadius: RADII.pill,
-    backgroundColor: "rgba(7, 29, 22, 0.72)",
   },
   locationPillText: {
-    color: BRAND_PALETTE.mint,
     fontSize: 11.5,
   },
   cardBody: {

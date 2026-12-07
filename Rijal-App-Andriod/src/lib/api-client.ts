@@ -1,5 +1,10 @@
-import { getPublicEnv } from "@/lib/env";
-import { readUriBase64 } from "@/lib/media-processor";
+import { Platform } from "react-native";
+import { getApiBaseUrl, isLocalOrInsecureApiUrl } from "@/lib/env";
+import {
+  processCuratedCoverForUpload,
+  readUriArrayBuffer,
+  readUriBase64,
+} from "@/lib/media-processor";
 import { supabase } from "@/lib/supabase";
 import type {
   AccountStatus,
@@ -50,6 +55,26 @@ async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
+const RETRYABLE_GET_STATUSES = new Set([408, 502, 503, 504]);
+const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildUnreachableServerMessage(apiBaseUrl: string): string {
+  const isDev = typeof __DEV__ !== "undefined" ? __DEV__ : false;
+  if (isDev && isLocalOrInsecureApiUrl(apiBaseUrl)) {
+    try {
+      const host = new URL(apiBaseUrl).host;
+      return `Unable to reach the Rijāl al-Fajr server at ${host}. Verify the backend server is running and both devices are on the same network.`;
+    } catch {
+      // fall through
+    }
+  }
+  return "Unable to reach the server. Please check your internet connection and try again.";
+}
+
 async function apiFetch<T>(
   path: string,
   options: {
@@ -60,7 +85,18 @@ async function apiFetch<T>(
     timeoutMs?: number;
   } = {}
 ): Promise<T> {
-  const { apiBaseUrl } = getPublicEnv();
+  let apiBaseUrl: string;
+  try {
+    apiBaseUrl = getApiBaseUrl();
+  } catch (err) {
+    throw new ApiHttpError(
+      0,
+      err instanceof Error ? err.message : "Invalid server configuration."
+    );
+  }
+
+  const method = options.method ?? "GET";
+  const isSafeRetryableGet = method === "GET" && !options.formData;
   const url = `${apiBaseUrl}${path}`;
   const timeoutMs = options.timeoutMs ?? 15000;
 
@@ -78,7 +114,7 @@ async function apiFetch<T>(
 
     try {
       return await fetch(url, {
-        method: options.method ?? "GET",
+        method,
         headers,
         body: options.formData
           ? options.formData
@@ -98,20 +134,45 @@ async function apiFetch<T>(
   }
 
   let response: Response;
-  try {
-    response = await perform(token);
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      throw new ApiHttpError(408, "Request timed out. Please check your connection.");
+  const maxAttempts = isSafeRetryableGet ? 2 : 1;
+  let lastNetworkError: ApiHttpError | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await perform(token);
+      if (
+        isSafeRetryableGet &&
+        attempt < maxAttempts &&
+        RETRYABLE_GET_STATUSES.has(response.status)
+      ) {
+        await sleep(450);
+        continue;
+      }
+      lastNetworkError = null;
+      break;
+    } catch (err) {
+      const apiErr =
+        err instanceof Error && err.name === "AbortError"
+          ? new ApiHttpError(
+              408,
+              "Request timed out. Please check your connection."
+            )
+          : new ApiHttpError(0, buildUnreachableServerMessage(apiBaseUrl));
+      lastNetworkError = apiErr;
+      if (isSafeRetryableGet && attempt < maxAttempts) {
+        await sleep(450);
+        continue;
+      }
+      throw apiErr;
     }
-    throw new ApiHttpError(
-      0,
-      `Unable to reach Rijāl al-Fajr server (${apiBaseUrl}). Check your connection and API URL.`
-    );
+  }
+
+  if (lastNetworkError) {
+    throw lastNetworkError;
   }
 
   // Refresh expired access token once on 401 and retry
-  if (response.status === 401 && token) {
+  if (response!.status === 401 && token) {
     try {
       const { data: refreshed } = await supabase.auth.refreshSession();
       const nextToken = refreshed.session?.access_token ?? null;
@@ -121,16 +182,17 @@ async function apiFetch<T>(
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
-        throw new ApiHttpError(408, "Request timed out. Please check your connection.");
+        throw new ApiHttpError(
+          408,
+          "Request timed out. Please check your connection."
+        );
       }
-      throw new ApiHttpError(
-        0,
-        `Unable to reach Rijāl al-Fajr server (${apiBaseUrl}). Check your connection and API URL.`
-      );
+      throw new ApiHttpError(0, buildUnreachableServerMessage(apiBaseUrl));
     }
   }
 
-  const rawText = await response.text().catch(() => "");
+  const finalResponse = response!;
+  const rawText = await finalResponse.text().catch(() => "");
   let parsed: Record<string, unknown> = {};
   if (rawText) {
     try {
@@ -143,19 +205,26 @@ async function apiFetch<T>(
     }
   }
 
-  if (!response.ok) {
+  if (!finalResponse.ok) {
     const trimmed = rawText.trim();
     const isHtml =
       trimmed.startsWith("<!DOCTYPE") ||
       trimmed.startsWith("<html") ||
       trimmed.startsWith("<");
     const fallbackMsg =
-      !isHtml && trimmed.length > 0 && trimmed.length <= 180
-        ? `Server error (HTTP ${response.status}): ${trimmed}`
-        : `Server error (HTTP ${response.status}). Please try again.`;
+      finalResponse.status === 413
+        ? "The selected file is too large to upload. Please choose a smaller file."
+        : !isHtml &&
+          trimmed.length > 0 &&
+          trimmed.length <= 160 &&
+          finalResponse.status < 500
+        ? trimmed
+        : finalResponse.status >= 500
+        ? "Our servers are temporarily unavailable. Please try again shortly."
+        : "Unable to complete this request. Please try again.";
 
     throw new ApiHttpError(
-      response.status,
+      finalResponse.status,
       typeof parsed.error === "string" ? parsed.error : fallbackMsg,
       {
         code: typeof parsed.code === "string" ? parsed.code : undefined,
@@ -261,6 +330,40 @@ export async function fetchMediaUploadStatus(): Promise<MediaUploadStatus> {
   return apiFetch("/api/media/upload-status", { requireAuth: true });
 }
 
+export function buildPendingPostImageFormData(params: {
+  postId: string;
+  displayOrder: number;
+  width: number;
+  height: number;
+  sha256: string;
+  thumbSha256: string;
+  mainUri: string;
+  thumbUri: string;
+}): FormData {
+  const fd = new FormData();
+  fd.append("postId", params.postId);
+  fd.append("displayOrder", String(params.displayOrder));
+  if (Number.isFinite(params.width) && params.width > 0) {
+    fd.append("width", String(Math.round(params.width)));
+  }
+  if (Number.isFinite(params.height) && params.height > 0) {
+    fd.append("height", String(Math.round(params.height)));
+  }
+  fd.append("sha256", params.sha256);
+  fd.append("thumbSha256", params.thumbSha256);
+  fd.append("main", {
+    uri: params.mainUri,
+    name: "main.webp",
+    type: "image/webp",
+  } as unknown as Blob);
+  fd.append("thumb", {
+    uri: params.thumbUri,
+    name: "thumb.webp",
+    type: "image/webp",
+  } as unknown as Blob);
+  return fd;
+}
+
 export async function uploadPendingPostImageApi(params: {
   postId: string;
   displayOrder: number;
@@ -277,6 +380,16 @@ export async function uploadPendingPostImageApi(params: {
   sha256Hash: string;
   usageWarning: string | null;
 }> {
+  if (Platform.OS !== "web") {
+    const formData = buildPendingPostImageFormData(params);
+    return apiFetch("/api/media/upload", {
+      method: "POST",
+      formData,
+      requireAuth: true,
+      timeoutMs: 45000,
+    });
+  }
+
   const [mainBase64, thumbBase64] = await Promise.all([
     readUriBase64(params.mainUri),
     readUriBase64(params.thumbUri),
@@ -576,9 +689,22 @@ export async function submitMasjidRegistrationApi(input: {
 
 export async function uploadCuratedEventCoverMobileApi(params: {
   uri: string;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  width?: number;
+  height?: number;
   overrideUsageGuard?: boolean;
   overrideReason?: string;
 }): Promise<{ url: string; assetId: string; warning: string | null }> {
+  // Compress & normalize to WebP BEFORE creating a server upload intent
+  const processed = await processCuratedCoverForUpload({
+    uri: params.uri,
+    mimeType: params.mimeType,
+    fileSize: params.fileSize,
+    width: params.width,
+    height: params.height,
+  });
+
   const signRes = await apiFetch<{
     intentId: string;
     usageWarning?: string | null;
@@ -598,10 +724,18 @@ export async function uploadCuratedEventCoverMobileApi(params: {
     requireAuth: true,
   });
 
-  const base64 = await readUriBase64(params.uri);
   const { signedUpload } = signRes;
   const cloudFd = new FormData();
-  cloudFd.append("file", `data:image/webp;base64,${base64}`);
+  if (Platform.OS !== "web") {
+    cloudFd.append("file", {
+      uri: processed.uri,
+      name: "event-cover.webp",
+      type: "image/webp",
+    } as unknown as Blob);
+  } else {
+    const base64 = await readUriBase64(processed.uri);
+    cloudFd.append("file", `data:image/webp;base64,${base64}`);
+  }
   cloudFd.append("api_key", signedUpload.apiKey);
   cloudFd.append("signature", signedUpload.signature);
   for (const [k, v] of Object.entries(signedUpload.params)) {
@@ -609,7 +743,7 @@ export async function uploadCuratedEventCoverMobileApi(params: {
   }
 
   const cloudController = new AbortController();
-  const cloudTimer = setTimeout(() => cloudController.abort(), 25_000);
+  const cloudTimer = setTimeout(() => cloudController.abort(), 35_000);
   let cloudRes: Response;
   try {
     cloudRes = await fetch(signedUpload.uploadUrl, {
@@ -621,7 +755,10 @@ export async function uploadCuratedEventCoverMobileApi(params: {
     if (err instanceof Error && err.name === "AbortError") {
       throw new ApiHttpError(408, "Event cover upload timed out.");
     }
-    throw err;
+    throw new ApiHttpError(
+      0,
+      "Unable to reach media CDN for cover upload. Please check your connection and retry."
+    );
   } finally {
     clearTimeout(cloudTimer);
   }
@@ -631,7 +768,8 @@ export async function uploadCuratedEventCoverMobileApi(params: {
     error?: { message?: string };
   };
   if (!cloudRes.ok || !cloudJson.version || !cloudJson.signature) {
-    throw new Error(
+    throw new ApiHttpError(
+      cloudRes.status || 502,
       cloudJson.error?.message ?? "Direct Cloudinary upload failed."
     );
   }
@@ -659,16 +797,65 @@ export async function uploadCuratedEventCoverMobileApi(params: {
 export async function uploadResourcePdfMobileApi(params: {
   uri: string;
 }): Promise<{ publicUrl: string }> {
-  const fileBase64 = await readUriBase64(params.uri);
+  const buffer = await readUriArrayBuffer(params.uri);
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength <= 0 || bytes.byteLength > MAX_PDF_UPLOAD_BYTES) {
+    throw new ApiHttpError(
+      400,
+      "PDF document must be between 1 byte and 10 MB."
+    );
+  }
+  // Verify %PDF- header before requesting a signed upload URL
+  if (
+    bytes.byteLength < 5 ||
+    bytes[0] !== 0x25 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x44 ||
+    bytes[3] !== 0x46 ||
+    bytes[4] !== 0x2d
+  ) {
+    throw new ApiHttpError(400, "Selected file is not a valid PDF document.");
+  }
+
+  const signRes = await apiFetch<{
+    signedUrl: string;
+    token: string;
+    objectPath: string;
+    publicUrl: string;
+  }>("/api/admin/curated-upload", {
+    method: "POST",
+    body: {
+      action: "sign",
+      kind: "resource_document",
+      fileSize: bytes.byteLength,
+      mimeType: "application/pdf",
+    },
+    requireAuth: true,
+  });
+
+  const { error: directErr } = await supabase.storage
+    .from("curated-assets")
+    .uploadToSignedUrl(signRes.objectPath, signRes.token, buffer, {
+      contentType: "application/pdf",
+      cacheControl: "31536000",
+    });
+
+  if (directErr) {
+    throw new ApiHttpError(
+      502,
+      directErr.message || "Direct PDF upload failed. Please retry."
+    );
+  }
+
   return apiFetch("/api/admin/curated-upload", {
     method: "POST",
     body: {
-      action: "upload_pdf_base64",
+      action: "confirm",
       kind: "resource_document",
-      fileBase64,
+      objectPath: signRes.objectPath,
     },
     requireAuth: true,
-    timeoutMs: 45000,
+    timeoutMs: 25000,
   });
 }
 

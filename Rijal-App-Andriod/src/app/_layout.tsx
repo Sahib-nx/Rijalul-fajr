@@ -13,6 +13,7 @@ import * as Linking from "expo-linking";
 import { Stack, useRouter } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ApiHttpError } from "@/lib/api-client";
 import { supabase } from "@/lib/supabase";
 import { useOtaUpdateBackgroundSync } from "@/lib/ota-updates";
 import { AuthProvider } from "@/providers/AuthProvider";
@@ -25,7 +26,19 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 60_000,
       gcTime: 10 * 60_000,
-      retry: 1,
+      retry: (failureCount, error) => {
+        if (failureCount >= 1) return false;
+        if (
+          error instanceof ApiHttpError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 408 &&
+          error.status !== 429
+        ) {
+          return false;
+        }
+        return true;
+      },
       refetchOnReconnect: true,
     },
   },

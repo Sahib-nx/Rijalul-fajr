@@ -130,6 +130,7 @@ export default function AdminPostsScreen() {
 
   return (
     <ScreenWrapper
+      keyboardAvoiding
       onRefresh={() => postsQuery.refetch()}
       refreshing={postsQuery.isRefetching}
     >
@@ -177,7 +178,7 @@ export default function AdminPostsScreen() {
         <LoadingBlock label="Loading moderation queue..." />
       ) : postsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(postsQuery.error)}
+          error={postsQuery.error}
           onRetry={() => postsQuery.refetch()}
         />
       ) : posts.length === 0 ? (
@@ -389,7 +390,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 6,
     left: 6,
-    backgroundColor: "rgba(7, 29, 22, 0.75)",
+    backgroundColor: "rgba(6, 11, 22, 0.75)",
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: RADII.sm,

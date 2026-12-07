@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/StateViews";
 import { useCommunityFeed } from "@/hooks/useSupabaseQueries";
 import { POST_CATEGORY_OPTIONS } from "@/lib/constants";
-import { getErrorMessage } from "@/lib/format";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
@@ -299,7 +298,7 @@ export default function CommunityScreen() {
     <FeedSkeleton count={3} />
   ) : feedQuery.isError ? (
     <ErrorState
-      message={getErrorMessage(feedQuery.error)}
+      error={feedQuery.error}
       onRetry={() => feedQuery.refetch()}
     />
   ) : tab === "my-chapter" && !isAuthenticated ? (
@@ -327,6 +326,11 @@ export default function CommunityScreen() {
     />
   );
 
+  const renderSeparator = useCallback(
+    () => <View style={styles.separator} />,
+    []
+  );
+
   return (
     <ScreenWrapper scroll={false} withTabClearance>
       <FlatList
@@ -348,7 +352,7 @@ export default function CommunityScreen() {
             </View>
           ) : undefined
         }
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ItemSeparatorComponent={renderSeparator}
         onEndReached={() => {
           if (
             feedQuery.hasNextPage &&

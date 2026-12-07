@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import {
   Animated,
   Platform,
@@ -28,7 +28,7 @@ import {
 } from "lucide-react-native";
 import { useUnreadNotificationCount } from "@/hooks/useSupabaseQueries";
 import { useTheme } from "@/providers/ThemeProvider";
-import { BRAND_PALETTE, RADII, SPACING } from "@/theme/tokens";
+import { ELEVATION, RADII, SPACING } from "@/theme/tokens";
 
 type TabBarFn = NonNullable<React.ComponentProps<typeof Tabs>["tabBar"]>;
 type TabBarProps = Parameters<TabBarFn>[0];
@@ -63,6 +63,9 @@ function NavPuckButton({
   isAdminContext?: boolean;
 }) {
   const { colors, osReduceMotion } = useTheme();
+  const uid = useId().replace(/:/g, "_");
+  const puckGradId = `puckGrad_${uid}`;
+  const puckGlowId = `puckGlow_${uid}`;
   const [anim] = useState(() => new Animated.Value(isFocused ? 1 : 0));
 
   useEffect(() => {
@@ -93,14 +96,10 @@ function NavPuckButton({
   });
 
   const inactiveColor = isCreate
-    ? isDark
-      ? BRAND_PALETTE.mint
-      : BRAND_PALETTE.petrolLacquer
+    ? colors.tabBarCreateIcon
     : colors.glassInactiveIcon;
 
-  const activeColor = isDark
-    ? BRAND_PALETTE.deepForest
-    : BRAND_PALETTE.warmIvory;
+  const activeColor = colors.textInverse;
 
   return (
     <Pressable
@@ -119,44 +118,42 @@ function NavPuckButton({
           styles.puckWrap,
           isCreate && styles.createPuckSize,
           { transform: [{ translateY }, { scale }] },
-          isFocused && (isDark ? styles.activePuckDark : styles.activePuckLight),
+          isFocused && {
+            elevation: isDark ? 6 : 8,
+            shadowColor: colors.tabBarActiveGlow,
+            shadowOpacity: isDark ? 0.32 : 0.45,
+            shadowRadius: isDark ? 10 : 12,
+            shadowOffset: { width: 0, height: 6 },
+          },
         ]}
       >
         {isFocused ? (
           <View pointerEvents="none" style={styles.puckBg}>
             <Svg width="100%" height="100%" viewBox="0 0 48 48">
               <Defs>
-                <LinearGradient id="puckGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <LinearGradient id={puckGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                   <Stop
                     offset="0%"
-                    stopColor={
-                      isDark
-                        ? BRAND_PALETTE.softEmerald
-                        : BRAND_PALETTE.naturalGreen
-                    }
+                    stopColor={colors.glassActivePill}
                     stopOpacity={0.98}
                   />
                   <Stop
                     offset="100%"
-                    stopColor={
-                      isDark
-                        ? BRAND_PALETTE.naturalGreen
-                        : BRAND_PALETTE.petrolLacquer
-                    }
+                    stopColor={colors.glassActivePillEnd}
                     stopOpacity={1}
                   />
                 </LinearGradient>
-                <RadialGradient id="puckGlow" cx="30%" cy="25%" r="55%">
+                <RadialGradient id={puckGlowId} cx="30%" cy="25%" r="55%">
                   <Stop
                     offset="0%"
-                    stopColor={isDark ? "#FFFFFF" : BRAND_PALETTE.mint}
-                    stopOpacity={0.62}
+                    stopColor={colors.glassSheen}
+                    stopOpacity={isDark ? 0.35 : 0.62}
                   />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+                  <Stop offset="100%" stopColor={colors.glassSheen} stopOpacity={0} />
                 </RadialGradient>
               </Defs>
-              <Circle cx="24" cy="24" r="24" fill="url(#puckGrad)" />
-              <Circle cx="24" cy="24" r="24" fill="url(#puckGlow)" />
+              <Circle cx="24" cy="24" r="24" fill={`url(#${puckGradId})`} />
+              <Circle cx="24" cy="24" r="24" fill={`url(#${puckGlowId})`} />
             </Svg>
           </View>
         ) : isCreate ? (
@@ -164,10 +161,8 @@ function NavPuckButton({
             style={[
               styles.createIdleBg,
               {
-                backgroundColor: isDark
-                  ? "rgba(23, 77, 56, 0.9)"
-                  : "rgba(214, 247, 232, 0.85)",
-                borderColor: "rgba(94, 190, 151, 0.45)",
+                backgroundColor: colors.tabBarCreateBg,
+                borderColor: colors.tabBarCreateBorder,
               },
             ]}
           />
@@ -184,14 +179,8 @@ function NavPuckButton({
             style={[
               styles.unreadDot,
               {
-                backgroundColor: isDark
-                  ? BRAND_PALETTE.darkAmber
-                  : BRAND_PALETTE.mutedGold,
-                borderColor: isFocused
-                  ? colors.primary
-                  : isDark
-                  ? BRAND_PALETTE.forestGreen
-                  : "#FFFFFF",
+                backgroundColor: isDark ? colors.tertiary : colors.gold,
+                borderColor: isFocused ? colors.primary : colors.surfaceElevated,
               },
             ]}
           />
@@ -208,6 +197,8 @@ export function FloatingTabBar({
   navigateToTab,
 }: TabBarProps) {
   const { colors, isDark, reducedTransparency } = useTheme();
+  const uid = useId().replace(/:/g, "_");
+  const navGlassId = `navGlass_${uid}`;
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { data: unreadCount = 0 } = useUnreadNotificationCount();
@@ -225,23 +216,21 @@ export function FloatingTabBar({
       <View
         style={[
           styles.pillOuter,
+          ELEVATION.floating,
           {
             width: pillWidth,
-            borderColor: isDark
-              ? "rgba(94, 190, 151, 0.28)"
-              : "rgba(255, 255, 255, 0.78)",
+            shadowColor: colors.shadowColor,
+            borderColor: colors.tabBarBorder,
             backgroundColor: reducedTransparency
               ? colors.surfaceElevated
-              : isDark
-              ? "rgba(14, 59, 46, 0.78)"
-              : "rgba(255, 255, 255, 0.84)",
+              : colors.tabBarBg,
           },
         ]}
       >
         <View style={styles.pillClip}>
           {canLiveBlur ? (
             <BlurView
-              intensity={isDark ? 42 : 58}
+              intensity={isDark ? 38 : 58}
               tint={isDark ? "dark" : "light"}
               style={StyleSheet.absoluteFill}
             />
@@ -251,25 +240,25 @@ export function FloatingTabBar({
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Svg width="100%" height="100%" preserveAspectRatio="none">
                 <Defs>
-                  <LinearGradient id="navGlass" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <LinearGradient id={navGlassId} x1="0%" y1="0%" x2="100%" y2="100%">
                     <Stop
                       offset="0%"
-                      stopColor={isDark ? "#174D38" : "#FFFFFF"}
-                      stopOpacity={isDark ? 0.65 : 0.7}
+                      stopColor={colors.glassTintStart}
+                      stopOpacity={isDark ? 0.54 : 0.7}
                     />
                     <Stop
                       offset="55%"
-                      stopColor={isDark ? "#0E3B2E" : "#F6F3EC"}
-                      stopOpacity={isDark ? 0.48 : 0.45}
+                      stopColor={colors.glassTintMid}
+                      stopOpacity={isDark ? 0.36 : 0.45}
                     />
                     <Stop
                       offset="100%"
-                      stopColor={isDark ? "#071D16" : "#D6F7E8"}
-                      stopOpacity={isDark ? 0.72 : 0.5}
+                      stopColor={colors.glassTintEnd}
+                      stopOpacity={isDark ? 0.62 : 0.5}
                     />
                   </LinearGradient>
                 </Defs>
-                <Rect width="100%" height="100%" fill="url(#navGlass)" />
+                <Rect width="100%" height="100%" fill={`url(#${navGlassId})`} />
               </Svg>
             </View>
           ) : null}
@@ -336,13 +325,8 @@ const styles = StyleSheet.create({
   pillOuter: {
     height: 64,
     borderRadius: RADII.pill,
-    borderWidth: 1.2,
+    borderWidth: 1,
     overflow: "visible",
-    elevation: 14,
-    shadowColor: "#071D16",
-    shadowOpacity: 0.22,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
   },
   pillClip: {
     position: "absolute",
@@ -395,20 +379,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderRadius: 24,
     borderWidth: 1,
-  },
-  activePuckLight: {
-    elevation: 8,
-    shadowColor: BRAND_PALETTE.petrolLacquer,
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
-  },
-  activePuckDark: {
-    elevation: 8,
-    shadowColor: BRAND_PALETTE.softEmerald,
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
   },
   unreadDot: {
     position: "absolute",

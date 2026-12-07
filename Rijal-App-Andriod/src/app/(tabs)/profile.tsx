@@ -84,6 +84,7 @@ export default function ProfileScreen() {
 
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
+  const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
 
   const fajrStreak = useMemo(
     () =>
@@ -161,11 +162,14 @@ export default function ProfileScreen() {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
+            setDeletingPostId(post.id);
             try {
               await deleteOwnPost.mutateAsync(post.id);
               showToast("Post deleted and storage reclaimed.", "success");
             } catch (err) {
               showToast(getErrorMessage(err), "error");
+            } finally {
+              setDeletingPostId(null);
             }
           },
         },
@@ -246,6 +250,8 @@ export default function ProfileScreen() {
           </View>
           <Pressable
             onPress={() => router.push("/settings")}
+            hitSlop={10}
+            accessibilityRole="button"
             accessibilityLabel="Edit profile"
             style={[
               styles.editCornerBtn,
@@ -260,7 +266,7 @@ export default function ProfileScreen() {
           <Text
             style={[
               styles.heroName,
-              { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+              { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
             ]}
           >
             {profile.display_name}
@@ -302,12 +308,14 @@ export default function ProfileScreen() {
         <View style={[styles.statsRow, { borderTopColor: colors.border }]}>
           <Pressable
             onPress={() => router.push("/salah-tracker")}
+            accessibilityRole="button"
+            accessibilityLabel={`Fajr Streak: ${fajrStreak} days. Open Salah Tracker.`}
             style={styles.statCol}
           >
             <Text
               style={[
                 styles.statValue,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.monoBold },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.monoBold },
               ]}
             >
               {fajrStreak}
@@ -326,7 +334,7 @@ export default function ProfileScreen() {
             <Text
               style={[
                 styles.statValue,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.monoBold },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.monoBold },
               ]}
             >
               {ownPosts.length}
@@ -343,12 +351,14 @@ export default function ProfileScreen() {
 
           <Pressable
             onPress={() => router.push("/masjids")}
+            accessibilityRole="button"
+            accessibilityLabel={`${activeMasjidCount} Masjids. Open Masjid Directory.`}
             style={styles.statCol}
           >
             <Text
               style={[
                 styles.statValue,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.monoBold },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.monoBold },
               ]}
             >
               {activeMasjidCount}
@@ -422,6 +432,8 @@ export default function ProfileScreen() {
             <Pressable
               key={tab.key}
               onPress={() => setActiveTab(tab.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
               style={[
                 styles.tabPill,
                 {
@@ -451,7 +463,7 @@ export default function ProfileScreen() {
           <LoadingBlock label="Loading your posts..." />
         ) : ownPostsQuery.isError ? (
           <ErrorState
-            message={getErrorMessage(ownPostsQuery.error)}
+            error={ownPostsQuery.error}
             onRetry={() => ownPostsQuery.refetch()}
           />
         ) : ownPosts.length === 0 ? (
@@ -551,6 +563,8 @@ export default function ProfileScreen() {
                     {post.status === "approved" ? (
                       <Pressable
                         onPress={() => router.push(`/post/${post.id}`)}
+                        hitSlop={6}
+                        accessibilityRole="button"
                         style={styles.inlineAction}
                       >
                         <ExternalLink size={14} color={colors.primary} />
@@ -574,6 +588,8 @@ export default function ProfileScreen() {
                           setEditingPostId(post.id);
                           setEditingDraft(post.content);
                         }}
+                        hitSlop={6}
+                        accessibilityRole="button"
                         style={styles.inlineAction}
                       >
                         <Pencil size={14} color={colors.primary} />
@@ -593,7 +609,13 @@ export default function ProfileScreen() {
 
                     <Pressable
                       onPress={() => confirmDeletePost(post)}
-                      style={styles.inlineAction}
+                      disabled={deletingPostId === post.id}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      style={[
+                        styles.inlineAction,
+                        deletingPostId === post.id && { opacity: 0.5 },
+                      ]}
                     >
                       <Trash2 size={14} color={colors.danger} />
                       <Text
@@ -605,7 +627,7 @@ export default function ProfileScreen() {
                           },
                         ]}
                       >
-                        Delete
+                        {deletingPostId === post.id ? "Deleting..." : "Delete"}
                       </Text>
                     </Pressable>
                   </View>
@@ -726,13 +748,26 @@ export default function ProfileScreen() {
                   variant="outline"
                   size="sm"
                   loading={cancelJoinRequest.isPending}
-                  onPress={async () => {
-                    try {
-                      await cancelJoinRequest.mutateAsync(pendingRequest.id);
-                      showToast("Pending join request cancelled.", "info");
-                    } catch (err) {
-                      showToast(getErrorMessage(err), "error");
-                    }
+                  onPress={() => {
+                    Alert.alert(
+                      "Cancel Join Request",
+                      `Cancel your pending request for ${pendingRequest.area}, ${pendingRequest.district}?`,
+                      [
+                        { text: "Keep Request", style: "cancel" },
+                        {
+                          text: "Cancel Request",
+                          style: "destructive",
+                          onPress: async () => {
+                            try {
+                              await cancelJoinRequest.mutateAsync(pendingRequest.id);
+                              showToast("Pending join request cancelled.", "info");
+                            } catch (err) {
+                              showToast(getErrorMessage(err), "error");
+                            }
+                          },
+                        },
+                      ]
+                    );
                   }}
                 />
               </View>
@@ -991,6 +1026,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   inlineAction: {
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,

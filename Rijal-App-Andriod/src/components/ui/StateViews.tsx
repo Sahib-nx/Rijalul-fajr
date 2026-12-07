@@ -8,10 +8,20 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { Lock, SearchX, WifiOff } from "lucide-react-native";
+import {
+  AlertCircle,
+  Clock,
+  Compass,
+  Lock,
+  SearchX,
+  ServerCrash,
+  ShieldAlert,
+  WifiOff,
+} from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { classifyAppError } from "@/lib/format";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
 
@@ -118,11 +128,18 @@ export function CardListSkeleton({ count = 4 }: { count?: number }) {
 
 export function GallerySkeleton({ count = 6 }: { count?: number }) {
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACING.sm }}>
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+        rowGap: SPACING.sm,
+      }}
+    >
       {Array.from({ length: count }).map((_, idx) => (
         <SkeletonBlock
           key={idx}
-          width="48.3%"
+          width="48.2%"
           height={175}
           radius={RADII.lg}
         />
@@ -134,10 +151,63 @@ export function GallerySkeleton({ count = 6 }: { count?: number }) {
 export function LoadingBlock({ label = "Loading..." }: { label?: string }) {
   const { colors } = useTheme();
   return (
-    <View style={styles.center}>
+    <View
+      style={styles.center}
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+    >
       <ActivityIndicator size="large" color={colors.primary} />
       <Text style={[styles.mutedText, { color: colors.textMuted }]}>{label}</Text>
     </View>
+  );
+}
+
+function PulsingIconCircle({
+  bg,
+  children,
+  animate = false,
+}: {
+  bg: string;
+  children: React.ReactNode;
+  animate?: boolean;
+}) {
+  const { osReduceMotion } = useTheme();
+  const [scale] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    if (!animate || osReduceMotion) {
+      scale.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scale, {
+          toValue: 1.07,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(scale, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [animate, osReduceMotion, scale]);
+
+  return (
+    <Animated.View
+      style={[
+        styles.iconCircle,
+        { backgroundColor: bg, transform: [{ scale }] },
+      ]}
+    >
+      {children}
+    </Animated.View>
   );
 }
 
@@ -158,13 +228,13 @@ export function EmptyState({
   return (
     <GlassCard style={styles.card}>
       <View style={styles.cardContent}>
-        <View style={[styles.iconCircle, { backgroundColor: colors.accentSoft }]}>
+        <PulsingIconCircle bg={colors.accentSoft}>
           {icon ?? <SearchX size={24} color={colors.primary} />}
-        </View>
+        </PulsingIconCircle>
         <Text
           style={[
             styles.title,
-            { color: colors.textPrimary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           {title}
@@ -191,25 +261,117 @@ export function EmptyState({
 }
 
 export function ErrorState({
-  title = "Unable to load",
+  title,
   message,
+  error,
   onRetry,
+  onBack,
 }: {
   title?: string;
-  message: string;
+  message?: string;
+  error?: unknown;
   onRetry?: () => void;
+  onBack?: () => void;
 }) {
   const { colors } = useTheme();
+  const router = useRouter();
+  const classified = classifyAppError(
+    error ?? (message ? { message } : undefined),
+    message || "Unable to load this content right now."
+  );
+
+  const resolvedTitle = title ?? classified.title;
+  const resolvedMessage = message ?? classified.message;
+
+  const icon = (() => {
+    switch (classified.kind) {
+      case "offline":
+        return <WifiOff size={24} color={colors.danger} />;
+      case "timeout":
+        return <Clock size={24} color={colors.warning} />;
+      case "auth":
+      case "forbidden":
+        return <ShieldAlert size={24} color={colors.warning} />;
+      case "server":
+        return <ServerCrash size={24} color={colors.danger} />;
+      default:
+        return <AlertCircle size={24} color={colors.danger} />;
+    }
+  })();
+
+  const iconBg =
+    classified.kind === "timeout" ||
+    classified.kind === "auth" ||
+    classified.kind === "forbidden"
+      ? colors.warningSoft
+      : colors.dangerSoft;
+
   return (
     <GlassCard style={styles.card}>
-      <View style={styles.cardContent}>
-        <View style={[styles.iconCircle, { backgroundColor: colors.dangerSoft }]}>
-          <WifiOff size={24} color={colors.danger} />
-        </View>
+      <View style={styles.cardContent} accessibilityLiveRegion="polite">
+        <PulsingIconCircle bg={iconBg} animate={classified.kind === "offline"}>
+          {icon}
+        </PulsingIconCircle>
         <Text
           style={[
             styles.title,
-            { color: colors.textPrimary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
+          ]}
+        >
+          {resolvedTitle}
+        </Text>
+        <Text
+          style={[
+            styles.body,
+            { color: colors.textMuted, fontFamily: FONT_FAMILIES.body },
+          ]}
+        >
+          {resolvedMessage}
+        </Text>
+        <View style={styles.authActions}>
+          {classified.kind === "auth" ? (
+            <Button
+              title="Sign In"
+              onPress={() => router.push("/(auth)/login")}
+              size="sm"
+            />
+          ) : null}
+          {onRetry ? (
+            <Button title="Try Again" onPress={onRetry} variant="outline" size="sm" />
+          ) : null}
+          {onBack ? (
+            <Button title="Go Back" onPress={onBack} variant="ghost" size="sm" />
+          ) : null}
+        </View>
+      </View>
+    </GlassCard>
+  );
+}
+
+export function NotFoundState({
+  title = "Page not found",
+  message = "This page or entry could not be found. It may have been moved or removed.",
+  onBack,
+  onHome,
+}: {
+  title?: string;
+  message?: string;
+  onBack?: () => void;
+  onHome?: () => void;
+}) {
+  const { colors } = useTheme();
+  const router = useRouter();
+
+  return (
+    <GlassCard variant="glass" style={styles.card}>
+      <View style={styles.cardContent}>
+        <PulsingIconCircle bg={colors.goldSoft}>
+          <Compass size={24} color={colors.gold} />
+        </PulsingIconCircle>
+        <Text
+          style={[
+            styles.title,
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           {title}
@@ -222,9 +384,19 @@ export function ErrorState({
         >
           {message}
         </Text>
-        {onRetry ? (
-          <Button title="Try Again" onPress={onRetry} variant="outline" size="sm" />
-        ) : null}
+        <View style={styles.authActions}>
+          <Button
+            title="Go Back"
+            variant="outline"
+            size="sm"
+            onPress={onBack ?? (() => router.back())}
+          />
+          <Button
+            title="Return Home"
+            size="sm"
+            onPress={onHome ?? (() => router.replace("/(tabs)"))}
+          />
+        </View>
       </View>
     </GlassCard>
   );
@@ -243,13 +415,13 @@ export function AuthRequiredCard({
   return (
     <GlassCard variant="elevated" style={styles.card}>
       <View style={styles.cardContent}>
-        <View style={[styles.iconCircle, { backgroundColor: colors.accentSoft }]}>
+        <PulsingIconCircle bg={colors.accentSoft}>
           <Lock size={22} color={colors.primary} />
-        </View>
+        </PulsingIconCircle>
         <Text
           style={[
             styles.title,
-            { color: colors.textPrimary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           {title}
@@ -300,16 +472,16 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.md,
   },
   iconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: SPACING.xs,
   },
   title: {
-    fontSize: 17,
-    fontWeight: "700",
+    fontSize: 19,
+    lineHeight: 24,
     textAlign: "center",
   },
   body: {
@@ -320,6 +492,8 @@ const styles = StyleSheet.create({
   },
   authActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
     gap: SPACING.sm,
     marginTop: SPACING.xs,
   },

@@ -243,8 +243,9 @@ export default function SettingsScreen() {
           <Switch
             value={ambientGlow}
             onValueChange={(v) => void setAmbientGlow(v)}
+            accessibilityLabel="Living Ambient Glow"
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={colors.switchThumb}
           />
         </View>
 
@@ -271,8 +272,9 @@ export default function SettingsScreen() {
           <Switch
             value={reducedTransparency}
             onValueChange={(v) => void setReducedTransparency(v)}
+            accessibilityLabel="Reduced Transparency"
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={colors.switchThumb}
           />
         </View>
       </GlassCard>
@@ -360,6 +362,9 @@ export default function SettingsScreen() {
           <View style={styles.stepperRow}>
             <Pressable
               onPress={() => void setHijriOffsetDays(hijriOffsetDays - 1)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Decrease Hijri date offset"
               style={[
                 styles.stepBtn,
                 {
@@ -382,6 +387,9 @@ export default function SettingsScreen() {
             </Text>
             <Pressable
               onPress={() => void setHijriOffsetDays(hijriOffsetDays + 1)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Increase Hijri date offset"
               style={[
                 styles.stepBtn,
                 {
@@ -420,8 +428,9 @@ export default function SettingsScreen() {
           <Switch
             value={fajrAlertsEnabled}
             onValueChange={(v) => void setFajrAlertsEnabled(v)}
+            accessibilityLabel="Fajr Dawn Alerts"
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={colors.switchThumb}
           />
         </View>
 
@@ -484,11 +493,11 @@ export default function SettingsScreen() {
       {/* Stitch Quick Actions Drawer Preview Card */}
       <GlassCard variant="glass" padding="md" style={styles.card}>
         <View style={styles.drawerHeader}>
-          <View>
+          <View style={styles.drawerCopy}>
             <Text
               style={[
                 styles.drawerTitle,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
             >
               Quick Actions
@@ -536,7 +545,7 @@ export default function SettingsScreen() {
                 <Text
                   style={[
                     styles.quickTileLabel,
-                    { color: colors.primary, fontFamily: FONT_FAMILIES.bodyBold },
+                    { color: colors.heading, fontFamily: FONT_FAMILIES.bodyBold },
                   ]}
                   numberOfLines={1}
                 >
@@ -556,7 +565,7 @@ export default function SettingsScreen() {
             <Text
               style={[
                 styles.sectionTitle,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
             >
               Profile Details
@@ -609,7 +618,7 @@ export default function SettingsScreen() {
             <Text
               style={[
                 styles.sectionTitle,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
             >
               Masjid Membership
@@ -705,7 +714,7 @@ export default function SettingsScreen() {
             <Text
               style={[
                 styles.sectionTitle,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
             >
               Security &amp; Session
@@ -809,9 +818,9 @@ const styles = StyleSheet.create({
     gap: SPACING.xs + 2,
   },
   stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -831,6 +840,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
+  drawerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
   drawerTitle: {
     fontSize: 20,
   },
@@ -840,7 +853,10 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   quickTile: {
-    width: "48.6%",
+    width: "48%",
+    flexGrow: 1,
+    minWidth: 130,
+    minHeight: 46,
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.sm,

@@ -39,16 +39,17 @@ export function PageHeader({
           onPress={() => router.back()}
           accessibilityRole="button"
           accessibilityLabel="Go back"
-          style={({ pressed }) => [
+            style={({ pressed }) => [
             styles.backBtn,
             {
               backgroundColor: colors.glassBgElevated,
               borderColor: colors.border,
+              shadowColor: colors.shadowColor,
               opacity: pressed ? 0.75 : 1,
             },
           ]}
         >
-          <ArrowLeft size={19} color={colors.primary} />
+          <ArrowLeft size={19} color={colors.heading} />
         </Pressable>
       ) : null}
       <View style={styles.titles}>
@@ -66,7 +67,7 @@ export function PageHeader({
         <Text
           style={[
             styles.title,
-            { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
           numberOfLines={2}
         >
@@ -104,7 +105,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     elevation: 2,
-    shadowColor: "#071D16",
     shadowOpacity: 0.08,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },

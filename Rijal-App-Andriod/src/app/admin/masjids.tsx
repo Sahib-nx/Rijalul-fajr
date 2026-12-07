@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Alert, StyleSheet, Text, View } from "react-native";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -127,7 +127,7 @@ export default function AdminMasjidsScreen() {
         <LoadingBlock label="Loading Masjid administration..." />
       ) : masjidsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(masjidsQuery.error)}
+          error={masjidsQuery.error}
           onRetry={() => masjidsQuery.refetch()}
         />
       ) : (
@@ -249,25 +249,38 @@ export default function AdminMasjidsScreen() {
                         size="sm"
                         loading={activeItemId === req.id}
                         disabled={activeItemId !== null}
-                        onPress={async () => {
-                          setActiveItemId(req.id);
-                          try {
-                            await reviewJoinRequest.mutateAsync({
-                              requestId: req.id,
-                              decision: "rejected",
-                              reviewNote: reviewNotes[req.id],
-                            });
-                            setReviewNotes((prev) => {
-                              const next = { ...prev };
-                              delete next[req.id];
-                              return next;
-                            });
-                            showToast("Join request rejected.", "info");
-                          } catch (err) {
-                            showToast(getErrorMessage(err), "error");
-                          } finally {
-                            setActiveItemId(null);
-                          }
+                        onPress={() => {
+                          Alert.alert(
+                            "Reject Join Request",
+                            `Reject ${req.applicant_name}'s request for ${req.area}?`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Reject",
+                                style: "destructive",
+                                onPress: async () => {
+                                  setActiveItemId(req.id);
+                                  try {
+                                    await reviewJoinRequest.mutateAsync({
+                                      requestId: req.id,
+                                      decision: "rejected",
+                                      reviewNote: reviewNotes[req.id],
+                                    });
+                                    setReviewNotes((prev) => {
+                                      const next = { ...prev };
+                                      delete next[req.id];
+                                      return next;
+                                    });
+                                    showToast("Join request rejected.", "info");
+                                  } catch (err) {
+                                    showToast(getErrorMessage(err), "error");
+                                  } finally {
+                                    setActiveItemId(null);
+                                  }
+                                },
+                              },
+                            ]
+                          );
                         }}
                       />
                     </View>
@@ -347,25 +360,38 @@ export default function AdminMasjidsScreen() {
                       size="sm"
                       loading={activeItemId === m.id}
                       disabled={activeItemId !== null}
-                      onPress={async () => {
-                        setActiveItemId(m.id);
-                        try {
-                          await reviewMasjid.mutateAsync({
-                            chapterId: m.id,
-                            decision: "rejected",
-                            reviewNote: reviewNotes[m.id],
-                          });
-                          setReviewNotes((prev) => {
-                            const next = { ...prev };
-                            delete next[m.id];
-                            return next;
-                          });
-                          showToast(`${m.name} rejected.`, "info");
-                        } catch (err) {
-                          showToast(getErrorMessage(err), "error");
-                        } finally {
-                          setActiveItemId(null);
-                        }
+                      onPress={() => {
+                        Alert.alert(
+                          "Reject Masjid Registration",
+                          `Reject the registration for ${m.name}?`,
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Reject",
+                              style: "destructive",
+                              onPress: async () => {
+                                setActiveItemId(m.id);
+                                try {
+                                  await reviewMasjid.mutateAsync({
+                                    chapterId: m.id,
+                                    decision: "rejected",
+                                    reviewNote: reviewNotes[m.id],
+                                  });
+                                  setReviewNotes((prev) => {
+                                    const next = { ...prev };
+                                    delete next[m.id];
+                                    return next;
+                                  });
+                                  showToast(`${m.name} rejected.`, "info");
+                                } catch (err) {
+                                  showToast(getErrorMessage(err), "error");
+                                } finally {
+                                  setActiveItemId(null);
+                                }
+                              },
+                            },
+                          ]
+                        );
                       }}
                     />
                   </View>
@@ -416,17 +442,42 @@ export default function AdminMasjidsScreen() {
                       }
                       variant={m.status === "active" ? "outline" : "secondary"}
                       size="sm"
-                      loading={toggleMasjidStatus.isPending}
-                      onPress={async () => {
-                        try {
-                          await toggleMasjidStatus.mutateAsync({
-                            chapterId: m.id,
-                            status:
-                              m.status === "active" ? "suspended" : "active",
-                          });
-                          showToast("Masjid status updated.", "success");
-                        } catch (err) {
-                          showToast(getErrorMessage(err), "error");
+                      loading={activeItemId === `status:${m.id}`}
+                      disabled={activeItemId !== null}
+                      onPress={() => {
+                        const applyToggle = async () => {
+                          setActiveItemId(`status:${m.id}`);
+                          try {
+                            await toggleMasjidStatus.mutateAsync({
+                              chapterId: m.id,
+                              status:
+                                m.status === "active" ? "suspended" : "active",
+                            });
+                            showToast("Masjid status updated.", "success");
+                          } catch (err) {
+                            showToast(getErrorMessage(err), "error");
+                          } finally {
+                            setActiveItemId(null);
+                          }
+                        };
+
+                        if (m.status === "active") {
+                          Alert.alert(
+                            "Suspend Masjid Listing",
+                            `Suspend ${m.name}? It will be hidden from the public directory until reactivated.`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Suspend",
+                                style: "destructive",
+                                onPress: () => {
+                                  void applyToggle();
+                                },
+                              },
+                            ]
+                          );
+                        } else {
+                          void applyToggle();
                         }
                       }}
                     />

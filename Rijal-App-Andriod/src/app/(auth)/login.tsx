@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { BrandEmblem } from "@/components/ui/BrandEmblem";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
@@ -63,13 +64,9 @@ export default function LoginScreen() {
 
       <GlassCard variant="glass" padding="lg" style={styles.card}>
         <View style={styles.brandRow}>
-          <Image
-            source={require("../../../assets/rijal-logo.png")}
-            style={styles.logo}
-            resizeMode="contain"
-          />
+          <BrandEmblem size={48} variant="badge" />
           <View style={styles.brandText}>
-            <Text style={[styles.brandTitle, { color: colors.textPrimary }]}>
+            <Text style={[styles.brandTitle, { color: colors.heading }]}>
               Rijāl al-Fajr Kashmir
             </Text>
             <Text style={[styles.brandSub, { color: colors.textMuted }]}>
@@ -101,6 +98,8 @@ export default function LoginScreen() {
 
           <Pressable
             onPress={() => router.push("/(auth)/forgot-password")}
+            hitSlop={8}
+            accessibilityRole="button"
             style={styles.forgotLink}
           >
             <Text style={[styles.linkText, { color: colors.primary }]}>
@@ -112,6 +111,7 @@ export default function LoginScreen() {
             title="Sign In"
             onPress={handleLogin}
             loading={submitting}
+            loadingLabel="Signing in..."
             fullWidth
             size="lg"
           />
@@ -122,7 +122,12 @@ export default function LoginScreen() {
         <Text style={[styles.footerMuted, { color: colors.textMuted }]}>
           New to Rijāl al-Fajr?
         </Text>
-        <Pressable onPress={() => router.replace("/(auth)/signup")}>
+        <Pressable
+          onPress={() => router.replace("/(auth)/signup")}
+          hitSlop={8}
+          accessibilityRole="button"
+          style={styles.inlineLinkBtn}
+        >
           <Text style={[styles.linkText, { color: colors.primary }]}>
             Create member account
           </Text>
@@ -141,11 +146,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.md,
   },
-  logo: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-  },
   brandText: {
     flex: 1,
     gap: 2,
@@ -162,7 +162,13 @@ const styles = StyleSheet.create({
   },
   forgotLink: {
     alignSelf: "flex-end",
-    paddingVertical: 2,
+    minHeight: 36,
+    justifyContent: "center",
+    paddingVertical: 4,
+  },
+  inlineLinkBtn: {
+    minHeight: 36,
+    justifyContent: "center",
   },
   linkText: {
     fontSize: 13.5,

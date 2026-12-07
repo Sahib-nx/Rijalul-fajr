@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   StyleSheet,
   Switch,
@@ -84,6 +85,11 @@ export default function CreatePostScreen() {
   const [images, setImages] = useState<ProcessedMobileImage[]>([]);
   const [processingImages, setProcessingImages] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Recovery state if post row succeeded but media upload failed partway
@@ -164,15 +170,30 @@ export default function CreatePostScreen() {
     setProcessingImages(true);
     try {
       const processed: ProcessedMobileImage[] = [];
+      let firstError: string | null = null;
       for (const asset of picked.assets.slice(0, remaining)) {
-        const next = await processPickedImageForUpload(asset);
-        processed.push(next);
+        try {
+          const next = await processPickedImageForUpload(asset);
+          processed.push(next);
+        } catch (err) {
+          if (!firstError) {
+            firstError = getErrorMessage(err);
+          }
+        }
       }
-      setImages((prev) =>
-        [...prev, ...processed].slice(0, MEDIA_QUOTAS.MAX_IMAGES_PER_POST)
-      );
-    } catch (err) {
-      showToast(getErrorMessage(err), "error");
+      if (processed.length > 0) {
+        setImages((prev) =>
+          [...prev, ...processed].slice(0, MEDIA_QUOTAS.MAX_IMAGES_PER_POST)
+        );
+      }
+      if (firstError) {
+        showToast(
+          processed.length > 0
+            ? `Added ${processed.length} photo(s); skipped 1: ${firstError}`
+            : firstError,
+          "error"
+        );
+      }
     } finally {
       setProcessingImages(false);
     }
@@ -184,6 +205,7 @@ export default function CreatePostScreen() {
   ): Promise<boolean> => {
     for (let i = startIndex; i < images.length; i++) {
       const item = images[i];
+      setUploadProgress({ current: i + 1, total: images.length });
       try {
         await uploadPendingPostImageApi({
           postId,
@@ -199,6 +221,7 @@ export default function CreatePostScreen() {
         if (__DEV__) {
           console.warn("[CreatePost] Image upload failed:", err);
         }
+        setUploadProgress(null);
         setFailedPostId(postId);
         setFailedUploadIndex(i);
         if (err instanceof ApiHttpError) {
@@ -209,11 +232,13 @@ export default function CreatePostScreen() {
         return false;
       }
     }
+    setUploadProgress(null);
     return true;
   };
 
   const handleSubmit = async () => {
     if (!user || !isActiveMember) return;
+    if (submittingRef.current || processingImages) return;
 
     const parsed = createPostSchema.safeParse({
       chapterId: selectedChapterId,
@@ -236,6 +261,7 @@ export default function CreatePostScreen() {
     }
 
     setErrors({});
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const targetPostId =
@@ -272,6 +298,7 @@ export default function CreatePostScreen() {
     } catch (err) {
       showToast(getErrorMessage(err), "error");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -291,15 +318,28 @@ export default function CreatePostScreen() {
     router.push("/(tabs)/profile");
   };
 
-  const handleDiscardDraft = async () => {
+  const handleDiscardDraft = () => {
     if (!failedPostId) return;
-    try {
-      await deletePostMutation.mutateAsync(failedPostId);
-      resetComposer();
-      showToast("Draft discarded cleanly.", "info");
-    } catch (err) {
-      showToast(getErrorMessage(err), "error");
-    }
+    Alert.alert(
+      "Discard Saved Draft",
+      "Remove this pending post draft and any uploaded photos permanently?",
+      [
+        { text: "Keep Draft", style: "cancel" },
+        {
+          text: "Discard",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await deletePostMutation.mutateAsync(failedPostId);
+              resetComposer();
+              showToast("Draft discarded cleanly.", "info");
+            } catch (err) {
+              showToast(getErrorMessage(err), "error");
+            }
+          },
+        },
+      ]
+    );
   };
 
   if (!isAuthenticated) {
@@ -350,9 +390,30 @@ export default function CreatePostScreen() {
       <View style={styles.composerBar}>
         <Pressable
           onPress={() => {
+            if (!isLockedForRetry && (content.trim().length > 0 || images.length > 0)) {
+              Alert.alert(
+                "Discard Reflection",
+                "Clear your unsaved reflection and go back?",
+                [
+                  { text: "Keep Editing", style: "cancel" },
+                  {
+                    text: "Discard",
+                    style: "destructive",
+                    onPress: () => {
+                      resetComposer();
+                      router.back();
+                    },
+                  },
+                ]
+              );
+              return;
+            }
             if (!isLockedForRetry) resetComposer();
             router.back();
           }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Cancel reflection"
           style={styles.cancelBtn}
         >
           <Text
@@ -368,7 +429,7 @@ export default function CreatePostScreen() {
         <Text
           style={[
             styles.composerTitle,
-            { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           New Reflection
@@ -378,6 +439,7 @@ export default function CreatePostScreen() {
           title={isLockedForRetry ? "Retry" : "Publish"}
           size="sm"
           loading={submitting}
+          disabled={processingImages}
           onPress={handleSubmit}
         />
       </View>
@@ -501,7 +563,7 @@ export default function CreatePostScreen() {
               <Text
                 style={[
                   styles.authorName,
-                  { color: colors.primary, fontFamily: FONT_FAMILIES.bodyBold },
+                  { color: colors.heading, fontFamily: FONT_FAMILIES.bodyBold },
                 ]}
                 numberOfLines={1}
               >
@@ -626,7 +688,18 @@ export default function CreatePostScreen() {
             },
           ]}
         >
-          <View style={styles.switchRow}>
+          <Pressable
+            disabled={isLockedForRetry}
+            onPress={() => {
+              const next = !containsMinorImagery;
+              setContainsMinorImagery(next);
+              if (!next) setParentalConsentAttested(false);
+            }}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: containsMinorImagery, disabled: isLockedForRetry }}
+            accessibilityLabel="Includes identifiable youth or minors"
+            style={styles.switchRow}
+          >
             <View style={styles.switchCopy}>
               <Text
                 style={[
@@ -653,12 +726,19 @@ export default function CreatePostScreen() {
                 if (!next) setParentalConsentAttested(false);
               }}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor="#FFFFFF"
+              thumbColor={colors.switchThumb}
             />
-          </View>
+          </Pressable>
 
           {containsMinorImagery ? (
-            <View style={styles.consentRow}>
+            <Pressable
+              disabled={isLockedForRetry}
+              onPress={() => setParentalConsentAttested((v) => !v)}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: parentalConsentAttested, disabled: isLockedForRetry }}
+              accessibilityLabel="Confirm parent or guardian consent for minors"
+              style={styles.consentRow}
+            >
               <Switch
                 disabled={isLockedForRetry}
                 value={parentalConsentAttested}
@@ -667,7 +747,7 @@ export default function CreatePostScreen() {
                   false: colors.borderStrong,
                   true: colors.primary,
                 }}
-                thumbColor="#FFFFFF"
+                thumbColor={colors.switchThumb}
               />
               <Text
                 style={[
@@ -678,7 +758,7 @@ export default function CreatePostScreen() {
                 I confirm explicit parent or legal guardian consent has been
                 obtained for any identifiable minors shown.
               </Text>
-            </View>
+            </Pressable>
           ) : null}
           {errors.parentalConsentAttested ? (
             <Text style={[styles.errText, { color: colors.danger }]}>
@@ -765,6 +845,12 @@ export default function CreatePostScreen() {
         }
         onPress={handleSubmit}
         loading={submitting}
+        disabled={processingImages}
+        loadingLabel={
+          uploadProgress
+            ? `Uploading photo ${uploadProgress.current} of ${uploadProgress.total}...`
+            : "Submitting reflection..."
+        }
         fullWidth
       />
     </ScreenWrapper>
@@ -889,7 +975,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: "rgba(7, 29, 22, 0.72)",
+    backgroundColor: "rgba(6, 11, 22, 0.74)",
     alignItems: "center",
     justifyContent: "center",
   },

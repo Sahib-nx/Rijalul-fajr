@@ -1,5 +1,12 @@
 import React, { useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { Flag, Pencil, Send, Trash2 } from "lucide-react-native";
 import { PostCard } from "@/components/community/PostCard";
@@ -10,7 +17,11 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ScreenWrapper } from "@/components/ui/ScreenWrapper";
-import { ErrorState, LoadingBlock } from "@/components/ui/StateViews";
+import {
+  ErrorState,
+  LoadingBlock,
+  NotFoundState,
+} from "@/components/ui/StateViews";
 import {
   useAddCommentMutation,
   useDeleteCommentMutation,
@@ -114,14 +125,15 @@ export default function PostDetailScreen() {
 
       {detailQuery.isLoading ? (
         <LoadingBlock label="Loading post..." />
-      ) : detailQuery.isError || !detailQuery.data ? (
+      ) : detailQuery.isError ? (
         <ErrorState
-          message={
-            detailQuery.error
-              ? getErrorMessage(detailQuery.error)
-              : "Post not found."
-          }
+          error={detailQuery.error}
           onRetry={() => detailQuery.refetch()}
+        />
+      ) : !detailQuery.data ? (
+        <NotFoundState
+          title="Post not found"
+          message="This community post may have been removed or is not publicly available."
         />
       ) : (
         <View style={styles.stack}>
@@ -152,9 +164,14 @@ export default function PostDetailScreen() {
                       opacity: addComment.isPending || !draft.trim() ? 0.5 : 1,
                     },
                   ]}
+                  accessibilityRole="button"
                   accessibilityLabel="Submit comment"
                 >
-                  <Send size={18} color="#FFFFFF" />
+                  {addComment.isPending ? (
+                    <ActivityIndicator size="small" color={colors.textInverse} />
+                  ) : (
+                    <Send size={18} color={colors.textInverse} />
+                  )}
                 </Pressable>
               </View>
             </GlassCard>
@@ -206,13 +223,17 @@ export default function PostDetailScreen() {
                               setEditingId(comment.id);
                               setEditingText(comment.content);
                             }}
-                            hitSlop={8}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="Edit comment"
                           >
                             <Pencil size={15} color={colors.textMuted} />
                           </Pressable>
                           <Pressable
                             onPress={() => confirmDelete(comment)}
-                            hitSlop={8}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete comment"
                           >
                             <Trash2 size={15} color={colors.danger} />
                           </Pressable>
@@ -220,7 +241,9 @@ export default function PostDetailScreen() {
                       ) : isActiveMember ? (
                         <Pressable
                           onPress={() => setReportCommentId(comment.id)}
-                          hitSlop={8}
+                          hitSlop={10}
+                          accessibilityRole="button"
+                          accessibilityLabel="Report comment"
                         >
                           <Flag size={15} color={colors.textMuted} />
                         </Pressable>

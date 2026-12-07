@@ -47,6 +47,7 @@ export default function ContactScreen() {
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<{
     message: string;
     referenceId?: string;
@@ -57,23 +58,26 @@ export default function ContactScreen() {
   const district = districtDraft ?? profile?.district ?? "";
 
   const handleSubmit = async () => {
+    const nextErrors: Record<string, string> = {};
     if (senderName.trim().length < 2) {
-      showToast("Please enter your name.", "error");
-      return;
+      nextErrors.senderName = "Please enter your full name.";
     }
-    if (!email.includes("@")) {
-      showToast("Please enter a valid email address.", "error");
-      return;
+    if (!email.trim().includes("@")) {
+      nextErrors.email = "Please enter a valid email address.";
     }
     if (subject.trim().length < 3) {
-      showToast("Subject must be at least 3 characters.", "error");
-      return;
+      nextErrors.subject = "Subject must be at least 3 characters.";
     }
     if (message.trim().length < 10) {
-      showToast("Message must be at least 10 characters.", "error");
+      nextErrors.message = "Message must be at least 10 characters.";
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      showToast("Please check the highlighted fields.", "error");
       return;
     }
 
+    setErrors({});
     setSubmitting(true);
     try {
       const res = await submitContactMessageApi({
@@ -164,6 +168,7 @@ export default function ContactScreen() {
             placeholder="Full name"
             value={senderName}
             onChangeText={setSenderNameDraft}
+            error={errors.senderName}
           />
           <Input
             label="Email Address"
@@ -172,6 +177,7 @@ export default function ContactScreen() {
             onChangeText={setEmailDraft}
             keyboardType="email-address"
             autoCapitalize="none"
+            error={errors.email}
           />
           <PickerField
             label="District"
@@ -185,6 +191,7 @@ export default function ContactScreen() {
             placeholder="How can we help?"
             value={subject}
             onChangeText={setSubject}
+            error={errors.subject}
           />
           <Input
             label="Message"
@@ -193,12 +200,14 @@ export default function ContactScreen() {
             onChangeText={setMessage}
             multiline
             maxLength={3000}
+            error={errors.message}
           />
           <Button
             title="Send Message"
             onPress={handleSubmit}
             loading={submitting}
-            leftIcon={<Mail size={18} color="#FFFFFF" />}
+            loadingLabel="Sending message..."
+            leftIcon={<Mail size={18} color={colors.textInverse} />}
             fullWidth
             size="lg"
           />
@@ -246,6 +255,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   formCard: {
-    gap: SPACING.xs,
+    gap: SPACING.md,
   },
 });

@@ -113,17 +113,20 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {toast && bannerTone ? (
         <Animated.View
           pointerEvents="box-none"
+          accessibilityLiveRegion="polite"
           style={[
             styles.overlay,
             { top: insets.top + SPACING.sm, opacity },
           ]}
         >
           <View
+            accessibilityRole="alert"
             style={[
               styles.banner,
               {
                 backgroundColor: bannerTone.bg,
                 borderColor: bannerTone.border,
+                shadowColor: colors.shadowColor,
               },
             ]}
           >
@@ -136,7 +139,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             </Text>
             <Pressable
               onPress={hideToast}
-              hitSlop={10}
+              hitSlop={12}
+              style={styles.closeBtn}
+              accessibilityRole="button"
               accessibilityLabel="Dismiss notification banner"
             >
               <X size={16} color={colors.textMuted} />
@@ -175,7 +180,6 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     borderWidth: 1,
     elevation: 6,
-    shadowColor: "#000000",
     shadowOpacity: 0.14,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
@@ -185,5 +189,11 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 19,
     fontWeight: "600",
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

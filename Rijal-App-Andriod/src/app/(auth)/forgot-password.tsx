@@ -90,6 +90,7 @@ export default function ForgotPasswordScreen() {
               title="Send Reset Link"
               onPress={handleSubmit}
               loading={sending}
+              loadingLabel="Sending link..."
               fullWidth
               size="lg"
             />

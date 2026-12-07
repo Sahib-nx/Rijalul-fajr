@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { Calendar, Clock, MapPin } from "lucide-react-native";
 import { Badge } from "@/components/ui/Badge";
@@ -9,7 +9,11 @@ import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PickerField } from "@/components/ui/PickerField";
 import { ScreenWrapper } from "@/components/ui/ScreenWrapper";
-import { ErrorState, LoadingBlock } from "@/components/ui/StateViews";
+import {
+  ErrorState,
+  LoadingBlock,
+  NotFoundState,
+} from "@/components/ui/StateViews";
 import {
   useEventDetail,
   useRegisterEventMutation,
@@ -105,14 +109,15 @@ export default function EventDetailScreen() {
 
       {detailQuery.isLoading ? (
         <LoadingBlock label="Loading event details..." />
-      ) : detailQuery.isError || !ev ? (
+      ) : detailQuery.isError ? (
         <ErrorState
-          message={
-            detailQuery.error
-              ? getErrorMessage(detailQuery.error)
-              : "Event not found."
-          }
+          error={detailQuery.error}
           onRetry={() => detailQuery.refetch()}
+        />
+      ) : !ev ? (
+        <NotFoundState
+          title="Event not found"
+          message="This gathering may have concluded, been cancelled, or the link is outdated."
         />
       ) : (
         <View style={styles.stack}>
@@ -192,7 +197,11 @@ export default function EventDetailScreen() {
                   />
 
                   {participantType === "parent_for_minor" ? (
-                    <View
+                    <Pressable
+                      onPress={() => setGuardianConfirmed((v) => !v)}
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: guardianConfirmed }}
+                      accessibilityLabel="Confirm parent or guardian consent for minor attendance"
                       style={[
                         styles.guardianBox,
                         {
@@ -208,7 +217,7 @@ export default function EventDetailScreen() {
                           false: colors.borderStrong,
                           true: colors.primary,
                         }}
-                        thumbColor="#FFFFFF"
+                        thumbColor={colors.switchThumb}
                       />
                       <Text
                         style={[
@@ -219,7 +228,7 @@ export default function EventDetailScreen() {
                         I confirm parent/guardian consent for this minor&apos;s
                         attendance.
                       </Text>
-                    </View>
+                    </Pressable>
                   ) : null}
                   {errors.guardianConfirmed ? (
                     <Text style={[styles.errText, { color: colors.danger }]}>
@@ -238,6 +247,7 @@ export default function EventDetailScreen() {
                     title="Complete Registration"
                     onPress={handleRegister}
                     loading={registerMutation.isPending}
+                    loadingLabel="Submitting registration..."
                     fullWidth
                     size="lg"
                   />

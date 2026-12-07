@@ -198,7 +198,7 @@ export default function AdminResourcesScreen() {
             title={showForm ? "Close" : "New"}
             size="sm"
             variant={showForm ? "outline" : "primary"}
-            leftIcon={!showForm ? <Plus size={15} color="#FFFFFF" /> : undefined}
+            leftIcon={!showForm ? <Plus size={15} color={colors.textInverse} /> : undefined}
             onPress={() => (showForm ? resetForm() : setShowForm(true))}
           />
         }
@@ -314,7 +314,7 @@ export default function AdminResourcesScreen() {
               value={isPublished}
               onValueChange={setIsPublished}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor="#FFFFFF"
+              thumbColor={colors.switchThumb}
             />
           </View>
 
@@ -341,7 +341,7 @@ export default function AdminResourcesScreen() {
         <LoadingBlock label="Loading resources..." />
       ) : resourcesQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(resourcesQuery.error)}
+          error={resourcesQuery.error}
           onRetry={() => resourcesQuery.refetch()}
         />
       ) : resources.length === 0 ? (
@@ -418,7 +418,7 @@ export default function AdminResourcesScreen() {
                   title="Delete"
                   size="sm"
                   variant="danger"
-                  leftIcon={<Trash2 size={14} color="#FFFFFF" />}
+                  leftIcon={<Trash2 size={14} color={colors.danger} />}
                   loading={activeId === r.id}
                   disabled={activeId !== null}
                   onPress={() => {

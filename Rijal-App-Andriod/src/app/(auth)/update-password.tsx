@@ -113,6 +113,7 @@ export default function UpdatePasswordScreen() {
               title="Update Password"
               onPress={handleSave}
               loading={saving}
+              loadingLabel="Updating..."
               fullWidth
               size="lg"
             />

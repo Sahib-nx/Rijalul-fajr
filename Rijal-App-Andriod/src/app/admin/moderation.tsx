@@ -121,7 +121,7 @@ export default function AdminModerationScreen() {
         <LoadingBlock label="Loading moderation records..." />
       ) : modQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(modQuery.error)}
+          error={modQuery.error}
           onRetry={() => modQuery.refetch()}
         />
       ) : tab === "comments" ? (

@@ -227,7 +227,7 @@ export default function AdminOverviewScreen() {
         <LoadingBlock label="Loading admin console..." />
       ) : overviewQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(overviewQuery.error)}
+          error={overviewQuery.error}
           onRetry={() => overviewQuery.refetch()}
         />
       ) : (
@@ -428,7 +428,7 @@ export default function AdminOverviewScreen() {
                       { backgroundColor: colors.danger },
                     ]}
                   >
-                    <ShieldAlert size={19} color="#FFFFFF" />
+                    <ShieldAlert size={19} color={colors.textInverse} />
                   </View>
                   <View style={styles.flexOne}>
                     <View style={styles.rowBetween}>

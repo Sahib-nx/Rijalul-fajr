@@ -2,7 +2,6 @@ import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { getInitials } from "@/lib/format";
 import { useTheme } from "@/providers/ThemeProvider";
-import { BRAND_PALETTE } from "@/theme/tokens";
 
 interface AvatarInitialsProps {
   name?: string | null;
@@ -20,13 +19,15 @@ export function AvatarInitials({
 
   const bg =
     variant === "emerald"
-      ? BRAND_PALETTE.richGreen
+      ? colors.avatarSecondaryBg
       : variant === "gold"
       ? colors.goldSoft
       : colors.primary;
 
   const fg =
-    variant === "gold"
+    variant === "emerald"
+      ? colors.avatarSecondaryFg
+      : variant === "gold"
       ? colors.gold
       : colors.textInverse;
 

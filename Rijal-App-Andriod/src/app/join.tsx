@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -171,13 +171,26 @@ export default function JoinMasjidScreen() {
             title="Cancel Pending Request"
             variant="danger"
             loading={cancelJoin.isPending}
-            onPress={async () => {
-              try {
-                await cancelJoin.mutateAsync(pendingRequest.id);
-                showToast("Request cancelled.", "info");
-              } catch (err) {
-                showToast(getErrorMessage(err), "error");
-              }
+            onPress={() => {
+              Alert.alert(
+                "Cancel Join Request",
+                `Cancel your pending request for ${pendingRequest.area}, ${pendingRequest.district}?`,
+                [
+                  { text: "Keep Request", style: "cancel" },
+                  {
+                    text: "Cancel Request",
+                    style: "destructive",
+                    onPress: async () => {
+                      try {
+                        await cancelJoin.mutateAsync(pendingRequest.id);
+                        showToast("Request cancelled.", "info");
+                      } catch (err) {
+                        showToast(getErrorMessage(err), "error");
+                      }
+                    },
+                  },
+                ]
+              );
             }}
           />
         </GlassCard>
@@ -248,7 +261,13 @@ export default function JoinMasjidScreen() {
                 value={guardianRelationship}
                 onChangeText={setGuardianRelationship}
               />
-              <View style={styles.consentRow}>
+              <Pressable
+                onPress={() => setGuardianConsent((v) => !v)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: guardianConsent }}
+                accessibilityLabel="Confirm parent or legal guardian consent"
+                style={styles.consentRow}
+              >
                 <Switch
                   value={guardianConsent}
                   onValueChange={setGuardianConsent}
@@ -256,7 +275,7 @@ export default function JoinMasjidScreen() {
                     false: colors.borderStrong,
                     true: colors.primary,
                   }}
-                  thumbColor="#FFFFFF"
+                  thumbColor={colors.switchThumb}
                 />
                 <Text
                   style={[styles.consentText, { color: colors.textPrimary }]}
@@ -264,7 +283,7 @@ export default function JoinMasjidScreen() {
                   I confirm I am the parent or legal guardian submitting this
                   membership enquiry.
                 </Text>
-              </View>
+              </Pressable>
               {errors.guardianConsent ? (
                 <Text style={[styles.errText, { color: colors.danger }]}>
                   {errors.guardianConsent}
@@ -285,6 +304,7 @@ export default function JoinMasjidScreen() {
             title="Submit Join Request"
             onPress={handleSubmit}
             loading={submitJoin.isPending}
+            loadingLabel="Submitting request..."
             fullWidth
             size="lg"
           />

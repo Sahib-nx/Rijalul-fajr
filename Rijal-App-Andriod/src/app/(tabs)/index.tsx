@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
   BookOpen,
@@ -13,7 +13,6 @@ import {
   Mail,
   MapPin,
   Moon,
-  MoonStar,
   Sparkles,
   Sun,
   Users,
@@ -21,6 +20,7 @@ import {
 import { PostCard } from "@/components/community/PostCard";
 import { AvatarInitials } from "@/components/ui/AvatarInitials";
 import { Badge } from "@/components/ui/Badge";
+import { BrandEmblem } from "@/components/ui/BrandEmblem";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { QuickActionsSheet } from "@/components/ui/QuickActionsSheet";
@@ -53,7 +53,7 @@ import { addDaysYmd, computeFajrStreak, getTodayYmd } from "@/lib/salah";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/providers/ToastProvider";
-import { BRAND_PALETTE, FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
+import { type AppThemeColors, FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
 
 const LiveClockText = memo(function LiveClockText({
   color,
@@ -97,10 +97,10 @@ const LiveClockText = memo(function LiveClockText({
 });
 
 const PrayerHeroCard = memo(function PrayerHeroCard({
-  isDark,
+  colors,
   prayerSummary,
 }: {
-  isDark: boolean;
+  colors: AppThemeColors;
   prayerSummary: KashmirPrayerSummary;
 }) {
   return (
@@ -108,39 +108,54 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
       style={[
         styles.prayerHeroCard,
         {
-          backgroundColor: isDark
-            ? BRAND_PALETTE.richGreen
-            : BRAND_PALETTE.petrolLacquer,
-          borderColor: isDark
-            ? "rgba(94, 190, 151, 0.28)"
-            : "rgba(214, 247, 232, 0.16)",
+          backgroundColor: colors.heroSurface,
+          borderColor: colors.heroSurfaceBorder,
+          shadowColor: colors.shadowColor,
         },
       ]}
     >
-      <Image
-        source={require("../../../assets/rijal-logo.png")}
-        style={styles.heroWatermark}
-        resizeMode="contain"
-      />
+      <View pointerEvents="none" style={styles.heroWatermark}>
+        <BrandEmblem
+          size={136}
+          variant="monochrome"
+          color={colors.heroTextSecondary}
+        />
+      </View>
 
       <View style={styles.prayerHeroTop}>
-        <View style={styles.nextAdhanPill}>
+        <View
+          style={[
+            styles.nextAdhanPill,
+            {
+              backgroundColor: colors.heroPillBg,
+              borderColor: colors.heroPillBorder,
+            },
+          ]}
+        >
           <View
             style={[
               styles.amberDot,
-              { backgroundColor: BRAND_PALETTE.amberFlare },
+              { backgroundColor: colors.amberFlare },
             ]}
           />
           <Text
             style={[
               styles.nextAdhanText,
-              { fontFamily: FONT_FAMILIES.bodyBold },
+              {
+                color: colors.heroTextSecondary,
+                fontFamily: FONT_FAMILIES.bodyBold,
+              },
             ]}
           >
             Next Adhan · {prayerSummary.nextPrayer.label}
           </Text>
         </View>
-        <Text style={[styles.countdownMono, { fontFamily: FONT_FAMILIES.mono }]}>
+        <Text
+          style={[
+            styles.countdownMono,
+            { color: colors.heroTextSecondary, fontFamily: FONT_FAMILIES.mono },
+          ]}
+        >
           {prayerSummary.countdownText}
         </Text>
       </View>
@@ -148,7 +163,10 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
       <View style={styles.prayerTimeRow}>
         <View style={styles.prayerLeftCol}>
           <Text
-            style={[styles.prayerBigTime, { fontFamily: FONT_FAMILIES.monoBold }]}
+            style={[
+              styles.prayerBigTime,
+              { color: colors.heroTextPrimary, fontFamily: FONT_FAMILIES.monoBold },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.76}
@@ -156,7 +174,10 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
             {prayerSummary.nextPrayer.formatted12}
           </Text>
           <Text
-            style={[styles.prayerSubText, { fontFamily: FONT_FAMILIES.body }]}
+            style={[
+              styles.prayerSubText,
+              { color: colors.heroTextMuted, fontFamily: FONT_FAMILIES.body },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.8}
@@ -169,7 +190,7 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
           <Text
             style={[
               styles.sunriseTime,
-              { fontFamily: FONT_FAMILIES.monoBold },
+              { color: colors.heroTextPrimary, fontFamily: FONT_FAMILIES.monoBold },
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -178,7 +199,10 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
             {prayerSummary.sunriseFormatted}
           </Text>
           <Text
-            style={[styles.sunriseLabel, { fontFamily: FONT_FAMILIES.bodyBold }]}
+            style={[
+              styles.sunriseLabel,
+              { color: colors.heroTextMuted, fontFamily: FONT_FAMILIES.bodyBold },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.78}
@@ -189,21 +213,28 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
       </View>
 
       {/* 5-Prayer Adhan Schedule Strip */}
-      <View style={styles.scheduleStrip}>
+      <View style={[styles.scheduleStrip, { borderTopColor: colors.heroDivider }]}>
         {prayerSummary.slots.map((slot) => {
           const isNext = slot.key === prayerSummary.nextPrayer.key;
           return (
             <View
               key={slot.key}
-              style={[styles.slotCell, isNext && styles.slotCellActive]}
+              style={[
+                styles.slotCell,
+                isNext && {
+                  backgroundColor: colors.heroActiveSlotBg,
+                  borderWidth: 1,
+                  borderColor: colors.heroActiveSlotBorder,
+                },
+              ]}
             >
               <Text
                 style={[
                   styles.slotName,
                   {
                     color: isNext
-                      ? BRAND_PALETTE.warmIvory
-                      : "rgba(214, 247, 232, 0.78)",
+                      ? colors.heroTextPrimary
+                      : colors.heroTextMuted,
                     fontFamily: FONT_FAMILIES.bodyBold,
                   },
                 ]}
@@ -214,7 +245,13 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
                 {slot.label}
               </Text>
               <Text
-                style={[styles.slotTime, { fontFamily: FONT_FAMILIES.monoBold }]}
+                style={[
+                  styles.slotTime,
+                  {
+                    color: colors.heroTextSecondary,
+                    fontFamily: FONT_FAMILIES.monoBold,
+                  },
+                ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.78}
@@ -222,7 +259,10 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
                 {slot.formatted12Time}
               </Text>
               <Text
-                style={[styles.slotPeriod, { fontFamily: FONT_FAMILIES.mono }]}
+                style={[
+                  styles.slotPeriod,
+                  { color: colors.heroTextMuted, fontFamily: FONT_FAMILIES.mono },
+                ]}
                 numberOfLines={1}
               >
                 {slot.formatted12Period}
@@ -236,6 +276,8 @@ const PrayerHeroCard = memo(function PrayerHeroCard({
 });
 
 export default function HomeScreen() {
+  const { width: screenWidth } = useWindowDimensions();
+  const isCompactPhone = screenWidth < 360;
   const {
     colors,
     isDark,
@@ -411,14 +453,7 @@ export default function HomeScreen() {
       {/* Stitch Top App Header */}
       <View style={styles.topHeader}>
         <View style={styles.brandRow}>
-          <View
-            style={[
-              styles.crestOrb,
-              { backgroundColor: colors.primary },
-            ]}
-          >
-            <MoonStar size={19} color={colors.textInverse} />
-          </View>
+          <BrandEmblem size={40} variant="badge" />
           <View style={styles.brandTitles}>
             <Text
               style={[
@@ -432,7 +467,7 @@ export default function HomeScreen() {
             <Text
               style={[
                 styles.brandTitle,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
               numberOfLines={1}
             >
@@ -483,7 +518,7 @@ export default function HomeScreen() {
             accessibilityLabel={isAuthenticated ? "Open Profile" : "Sign In"}
             style={[
               styles.avatarRing,
-              { borderColor: "rgba(255, 91, 26, 0.72)" },
+              { borderColor: colors.amberBorder },
             ]}
           >
             <AvatarInitials
@@ -605,9 +640,7 @@ export default function HomeScreen() {
           style={[
             styles.membershipBanner,
             {
-              backgroundColor: isDark
-                ? "rgba(23, 77, 56, 0.72)"
-                : "rgba(214, 247, 232, 0.75)",
+              backgroundColor: colors.bannerSurface,
               borderColor: colors.borderStrong,
             },
           ]}
@@ -616,7 +649,7 @@ export default function HomeScreen() {
           <Text
             style={[
               styles.membershipTitle,
-              { color: colors.primary, fontFamily: FONT_FAMILIES.bodyBold },
+              { color: colors.heading, fontFamily: FONT_FAMILIES.bodyBold },
             ]}
             numberOfLines={1}
           >
@@ -632,7 +665,7 @@ export default function HomeScreen() {
             styles.membershipBanner,
             {
               backgroundColor: colors.warningSoft,
-              borderColor: "rgba(255, 91, 26, 0.35)",
+              borderColor: colors.amberBorder,
             },
           ]}
         >
@@ -676,7 +709,7 @@ export default function HomeScreen() {
       )}
 
       {/* Hero Bento Card: Next Arriving Salah + 5-Prayer Adhan Strip */}
-      <PrayerHeroCard isDark={isDark} prayerSummary={prayerSummary} />
+      <PrayerHeroCard colors={colors} prayerSummary={prayerSummary} />
 
       {/* 2-Column Highlight Bento Row: Fajr Streak / Directory + Dynamic Azkar PDF */}
       <View style={styles.bentoRow}>
@@ -740,7 +773,11 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.bentoIconBox,
-                  { backgroundColor: "rgba(255, 91, 26, 0.16)" },
+                  {
+                    backgroundColor: isDark
+                      ? "rgba(242, 140, 94, 0.18)"
+                      : "rgba(255, 91, 26, 0.16)",
+                  },
                 ]}
               >
                 <BookOpen size={19} color={colors.tertiary} />
@@ -789,7 +826,7 @@ export default function HomeScreen() {
         <Text
           style={[
             styles.sectionTitle,
-            { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           Explore Platform
@@ -869,6 +906,7 @@ export default function HomeScreen() {
               style={[
                 styles.quickTile,
                 {
+                  width: isCompactPhone ? "48%" : "23%",
                   backgroundColor: colors.surface,
                   borderColor: colors.border,
                 },
@@ -913,7 +951,7 @@ export default function HomeScreen() {
         <Text
           style={[
             styles.sectionTitle,
-            { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           Upcoming Gatherings
@@ -934,7 +972,7 @@ export default function HomeScreen() {
         <CardListSkeleton count={2} />
       ) : eventsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(eventsQuery.error)}
+          error={eventsQuery.error}
           onRetry={() => eventsQuery.refetch()}
         />
       ) : upcomingEvents.length === 0 ? (
@@ -1010,7 +1048,7 @@ export default function HomeScreen() {
         <Text
           style={[
             styles.sectionTitle,
-            { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+            { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
           ]}
         >
           Recent Community Updates
@@ -1031,7 +1069,7 @@ export default function HomeScreen() {
         <FeedSkeleton count={2} />
       ) : latestFeedQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(latestFeedQuery.error)}
+          error={latestFeedQuery.error}
           onRetry={() => latestFeedQuery.refetch()}
         />
       ) : latestPosts.length === 0 ? (
@@ -1078,18 +1116,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.sm + 2,
-  },
-  crestOrb: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    elevation: 2,
-    shadowColor: "#071D16",
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
   },
   brandTitles: {
     flex: 1,
@@ -1205,18 +1231,17 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     marginBottom: SPACING.md,
     elevation: 6,
-    shadowColor: "#071D16",
     shadowOpacity: 0.22,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 8 },
   },
   heroWatermark: {
     position: "absolute",
-    right: -18,
-    top: -18,
-    width: 140,
-    height: 140,
-    opacity: 0.09,
+    right: -12,
+    top: -12,
+    width: 136,
+    height: 136,
+    opacity: 0.08,
   },
   prayerHeroTop: {
     flexDirection: "row",
@@ -1231,16 +1256,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.xs + 1,
     borderRadius: RADII.pill,
-    backgroundColor: "rgba(214, 247, 232, 0.16)",
     borderWidth: 1,
-    borderColor: "rgba(214, 247, 232, 0.28)",
   },
   nextAdhanText: {
-    color: BRAND_PALETTE.mint,
     fontSize: 11.5,
   },
   countdownMono: {
-    color: BRAND_PALETTE.mint,
     fontSize: 13.5,
   },
   prayerTimeRow: {
@@ -1254,12 +1275,10 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   prayerBigTime: {
-    color: BRAND_PALETTE.warmIvory,
     fontSize: 25,
     lineHeight: 30,
   },
   prayerSubText: {
-    color: "rgba(214, 247, 232, 0.88)",
     fontSize: 12.5,
     marginTop: 2,
   },
@@ -1269,11 +1288,9 @@ const styles = StyleSheet.create({
     maxWidth: "44%",
   },
   sunriseTime: {
-    color: BRAND_PALETTE.warmIvory,
     fontSize: 14.5,
   },
   sunriseLabel: {
-    color: "rgba(214, 247, 232, 0.82)",
     fontSize: 10.5,
     marginTop: 2,
   },
@@ -1282,7 +1299,6 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingTop: SPACING.sm + 2,
     borderTopWidth: 1,
-    borderTopColor: "rgba(214, 247, 232, 0.18)",
   },
   slotCell: {
     flex: 1,
@@ -1292,21 +1308,14 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs + 2,
     borderRadius: RADII.xs,
   },
-  slotCellActive: {
-    backgroundColor: "rgba(255, 91, 26, 0.26)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 91, 26, 0.65)",
-  },
   slotName: {
     fontSize: 10.5,
   },
   slotTime: {
-    color: BRAND_PALETTE.mint,
     fontSize: 11.5,
     marginTop: 3,
   },
   slotPeriod: {
-    color: "rgba(214, 247, 232, 0.72)",
     fontSize: 9,
     marginTop: 1,
   },
@@ -1369,7 +1378,6 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.md,
   },
   quickTile: {
-    width: "23%",
     minWidth: 74,
     flexGrow: 1,
     borderRadius: RADII.md,

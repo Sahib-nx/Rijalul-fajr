@@ -16,7 +16,7 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 import { useTheme } from "@/providers/ThemeProvider";
-import { RADII, SPACING } from "@/theme/tokens";
+import { ELEVATION, RADII, SPACING } from "@/theme/tokens";
 
 interface GlassCardProps {
   children: React.ReactNode;
@@ -51,8 +51,9 @@ export function GlassCard({
       <View
         style={[
           styles.base,
-          styles.glassShadow,
+          ELEVATION.lg,
           {
+            shadowColor: colors.shadowColor,
             borderColor: colors.glassBorder,
             backgroundColor: reducedTransparency
               ? colors.surfaceElevated
@@ -63,13 +64,13 @@ export function GlassCard({
       >
         {canLiveBlur ? (
           <BlurView
-            intensity={isDark ? 34 : 46}
+            intensity={isDark ? 32 : 46}
             tint={isDark ? "dark" : "light"}
             style={StyleSheet.absoluteFill}
           />
         ) : null}
 
-        {/* Specular optical rim gradient + subtle top-left caustic sheen */}
+        {/* Subtle spatial optical sheen without harsh glare */}
         {!reducedTransparency ? (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%" preserveAspectRatio="none">
@@ -77,29 +78,29 @@ export function GlassCard({
                 <LinearGradient id={tintGradId} x1="0%" y1="0%" x2="100%" y2="100%">
                   <Stop
                     offset="0%"
-                    stopColor={isDark ? "#174D38" : "#FFFFFF"}
-                    stopOpacity={isDark ? 0.42 : 0.56}
+                    stopColor={colors.glassTintStart}
+                    stopOpacity={isDark ? 0.44 : 0.56}
                   />
                   <Stop
                     offset="55%"
-                    stopColor={isDark ? "#0E3B2E" : "#FCF9F2"}
-                    stopOpacity={isDark ? 0.24 : 0.28}
+                    stopColor={colors.glassTintMid}
+                    stopOpacity={isDark ? 0.28 : 0.28}
                   />
                   <Stop
                     offset="100%"
-                    stopColor={isDark ? "#071D16" : "#D6F7E8"}
-                    stopOpacity={isDark ? 0.44 : 0.36}
+                    stopColor={colors.glassTintEnd}
+                    stopOpacity={isDark ? 0.52 : 0.36}
                   />
                 </LinearGradient>
                 <RadialGradient id={sheenGradId} cx="25%" cy="10%" r="70%">
                   <Stop
                     offset="0%"
-                    stopColor={isDark ? "#D6F7E8" : "#FFFFFF"}
-                    stopOpacity={isDark ? 0.16 : 0.46}
+                    stopColor={colors.glassSheen}
+                    stopOpacity={isDark ? 0.07 : 0.46}
                   />
                   <Stop
                     offset="100%"
-                    stopColor={isDark ? "#D6F7E8" : "#FFFFFF"}
+                    stopColor={colors.glassSheen}
                     stopOpacity={0}
                   />
                 </RadialGradient>
@@ -128,15 +129,16 @@ export function GlassCard({
     variant === "accent"
       ? colors.borderStrong
       : variant === "amber"
-      ? "rgba(255, 91, 26, 0.32)"
+      ? colors.amberBorder
       : colors.border;
 
   return (
     <View
       style={[
         styles.base,
-        variant === "elevated" ? styles.elevatedShadow : styles.softShadow,
+        variant === "elevated" ? ELEVATION.md : ELEVATION.sm,
         {
+          shadowColor: colors.shadowColor,
           backgroundColor,
           borderColor,
           padding: pad,
@@ -154,26 +156,5 @@ const styles = StyleSheet.create({
     borderRadius: RADII.xl,
     borderWidth: 1,
     overflow: "hidden",
-  },
-  softShadow: {
-    elevation: 1,
-    shadowColor: "#071D16",
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-  },
-  elevatedShadow: {
-    elevation: 3,
-    shadowColor: "#071D16",
-    shadowOpacity: 0.1,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-  },
-  glassShadow: {
-    elevation: 4,
-    shadowColor: "#071D16",
-    shadowOpacity: 0.14,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
   },
 });

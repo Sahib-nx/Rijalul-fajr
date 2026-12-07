@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, StyleSheet, Switch, Text } from "react-native";
 import { useRouter } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Building2, Lock } from "lucide-react-native";
@@ -216,24 +216,31 @@ export default function RegisterMasjidScreen() {
           autoCapitalize="none"
         />
 
-        <View style={styles.switchRow}>
+        <Pressable
+          onPress={() => setAuthorizationConfirmed((v) => !v)}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: authorizationConfirmed }}
+          accessibilityLabel="Confirm Masjid authorization"
+          style={styles.switchRow}
+        >
           <Switch
             value={authorizationConfirmed}
             onValueChange={setAuthorizationConfirmed}
             trackColor={{ false: colors.borderStrong, true: colors.primary }}
-            thumbColor="#FFFFFF"
+            thumbColor={colors.switchThumb}
           />
           <Text style={[styles.switchLabel, { color: colors.textPrimary }]}>
             I confirm I am authorised by the local Masjid committee or have
             permission to submit this listing.
           </Text>
-        </View>
+        </Pressable>
 
         <Button
           title="Submit Masjid Registration"
           onPress={handleSubmit}
           loading={submitting}
-          leftIcon={<Building2 size={18} color="#FFFFFF" />}
+          loadingLabel="Submitting registration..."
+          leftIcon={<Building2 size={18} color={colors.textInverse} />}
           fullWidth
           size="lg"
         />

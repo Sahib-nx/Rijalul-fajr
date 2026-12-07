@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import Svg, { Defs, Path, RadialGradient, Circle, Stop } from "react-native-svg";
 import { useTheme } from "@/providers/ThemeProvider";
-import { BRAND_PALETTE } from "@/theme/tokens";
 
 export function AmbientBackground() {
-  const { isDark, ambientGlow, osReduceMotion } = useTheme();
+  const { colors, isDark, ambientGlow, osReduceMotion } = useTheme();
+  const uid = useId().replace(/:/g, "_");
+  const orb1Id = `ambOrb1_${uid}`;
+  const orb2Id = `ambOrb2_${uid}`;
+  const orb3Id = `ambOrb3_${uid}`;
   const shouldAnimate = ambientGlow && !osReduceMotion;
 
   const [orb1] = useState(() => new Animated.Value(0));
@@ -107,18 +110,10 @@ export function AmbientBackground() {
     ],
   };
 
-  const orbColor1 = isDark
-    ? BRAND_PALETTE.naturalGreen
-    : BRAND_PALETTE.mint;
-  const orbColor2 = isDark
-    ? BRAND_PALETTE.richGreen
-    : BRAND_PALETTE.softEmerald;
-  const orbColor3 = isDark
-    ? BRAND_PALETTE.amberFlare
-    : BRAND_PALETTE.amberFlare;
-  const mountainColor = isDark
-    ? BRAND_PALETTE.softEmerald
-    : BRAND_PALETTE.forestGreen;
+  const orbColor1 = colors.ambientOrb1;
+  const orbColor2 = colors.ambientOrb2;
+  const orbColor3 = colors.ambientOrb3;
+  const mountainColor = colors.ambientMountain;
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -126,50 +121,50 @@ export function AmbientBackground() {
       <Animated.View style={[styles.orbTopLeft, orb1Style]}>
         <Svg width={320} height={320} viewBox="0 0 320 320">
           <Defs>
-            <RadialGradient id="orb1" cx="50%" cy="50%" r="50%">
+            <RadialGradient id={orb1Id} cx="50%" cy="50%" r="50%">
               <Stop
                 offset="0%"
                 stopColor={orbColor1}
-                stopOpacity={isDark ? 0.36 : 0.72}
+                stopOpacity={isDark ? 0.28 : 0.72}
               />
               <Stop offset="100%" stopColor={orbColor1} stopOpacity={0} />
             </RadialGradient>
           </Defs>
-          <Circle cx="160" cy="160" r="160" fill="url(#orb1)" />
+          <Circle cx="160" cy="160" r="160" fill={`url(#${orb1Id})`} />
         </Svg>
       </Animated.View>
 
-      {/* Mid-right emerald orb */}
+      {/* Mid-right atmospheric orb */}
       <Animated.View style={[styles.orbMidRight, orb2Style]}>
         <Svg width={320} height={320} viewBox="0 0 320 320">
           <Defs>
-            <RadialGradient id="orb2" cx="50%" cy="50%" r="50%">
+            <RadialGradient id={orb2Id} cx="50%" cy="50%" r="50%">
               <Stop
                 offset="0%"
                 stopColor={orbColor2}
-                stopOpacity={isDark ? 0.45 : 0.32}
+                stopOpacity={isDark ? 0.24 : 0.32}
               />
               <Stop offset="100%" stopColor={orbColor2} stopOpacity={0} />
             </RadialGradient>
           </Defs>
-          <Circle cx="160" cy="160" r="160" fill="url(#orb2)" />
+          <Circle cx="160" cy="160" r="160" fill={`url(#${orb2Id})`} />
         </Svg>
       </Animated.View>
 
-      {/* Subtle amber dawn pulse orb */}
+      {/* Subtle horizon depth orb */}
       <View style={styles.orbCenterLeft}>
         <Svg width={240} height={240} viewBox="0 0 240 240">
           <Defs>
-            <RadialGradient id="orb3" cx="50%" cy="50%" r="50%">
+            <RadialGradient id={orb3Id} cx="50%" cy="50%" r="50%">
               <Stop
                 offset="0%"
                 stopColor={orbColor3}
-                stopOpacity={isDark ? 0.1 : 0.1}
+                stopOpacity={isDark ? 0.14 : 0.1}
               />
               <Stop offset="100%" stopColor={orbColor3} stopOpacity={0} />
             </RadialGradient>
           </Defs>
-          <Circle cx="120" cy="120" r="120" fill="url(#orb3)" />
+          <Circle cx="120" cy="120" r="120" fill={`url(#${orb3Id})`} />
         </Svg>
       </View>
 
@@ -184,12 +179,12 @@ export function AmbientBackground() {
           <Path
             d="M0 180 L0 120 L55 75 L105 112 L175 48 L245 105 L310 62 L390 115 L390 180 Z"
             fill={mountainColor}
-            fillOpacity={isDark ? 0.08 : 0.04}
+            fillOpacity={isDark ? 0.04 : 0.04}
           />
           <Path
             d="M0 180 L0 140 L75 102 L145 135 L220 82 L295 128 L355 96 L390 124 L390 180 Z"
             fill={mountainColor}
-            fillOpacity={isDark ? 0.12 : 0.06}
+            fillOpacity={isDark ? 0.06 : 0.06}
           />
         </Svg>
       </View>

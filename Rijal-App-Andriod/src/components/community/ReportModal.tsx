@@ -82,7 +82,7 @@ export function ReportModal({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
@@ -100,7 +100,7 @@ export function ReportModal({
             <Text
               style={[
                 styles.title,
-                { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
               ]}
             >
               Report {targetType === "post" ? "Post" : "Comment"}
@@ -149,7 +149,6 @@ export function ReportModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(7, 29, 22, 0.55)",
     justifyContent: "flex-end",
   },
   sheet: {

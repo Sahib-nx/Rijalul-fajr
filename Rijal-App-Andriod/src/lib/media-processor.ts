@@ -15,13 +15,26 @@ export interface ProcessedMobileImage {
 
 const MAX_DIMENSION = 1600;
 const THUMB_DIMENSION = 480;
+const CURATED_COVER_MAX_DIMENSION = 1920;
+const MAX_RAW_PICKED_BYTES = 30 * 1024 * 1024; // 30 MB pre-compression safety cap
+const SAFE_COMBINED_UPLOAD_BYTES = 3_800_000; // Fits safely under 5 MB server cap & 4.5 MB Vercel cap
 
-const ALLOWED_MIME_TYPES = new Set([
+const ALLOWED_INPUT_MIME_TYPES = new Set([
   "image/jpeg",
   "image/jpg",
   "image/png",
   "image/webp",
+  "image/heic",
+  "image/heif",
 ]);
+
+export interface ProcessedCuratedCover {
+  uri: string;
+  width: number;
+  height: number;
+  byteLength: number;
+  mimeType: "image/webp";
+}
 
 function bufferToHex(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -133,21 +146,40 @@ function sha256HexPure(data: Uint8Array): string {
 
 const BASE64_CHARS =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_ASCII = new Uint8Array(
+  Array.from(BASE64_CHARS, (ch) => ch.charCodeAt(0))
+);
+const PAD_BYTE = "=".charCodeAt(0);
+const DECODE_CHUNK = 4096;
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let out = "";
   const len = bytes.length;
+  if (len === 0) return "";
+
+  const outLen = Math.ceil(len / 3) * 4;
+  const out = new Uint8Array(outLen);
+  let outIdx = 0;
+
   for (let i = 0; i < len; i += 3) {
     const b0 = bytes[i];
-    const b1 = i + 1 < len ? bytes[i + 1] : 0;
-    const b2 = i + 2 < len ? bytes[i + 2] : 0;
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
     const triple = (b0 << 16) | (b1 << 8) | b2;
-    out += BASE64_CHARS[(triple >> 18) & 0x3f];
-    out += BASE64_CHARS[(triple >> 12) & 0x3f];
-    out += i + 1 < len ? BASE64_CHARS[(triple >> 6) & 0x3f] : "=";
-    out += i + 2 < len ? BASE64_CHARS[triple & 0x3f] : "=";
+
+    out[outIdx++] = BASE64_ASCII[(triple >> 18) & 0x3f];
+    out[outIdx++] = BASE64_ASCII[(triple >> 12) & 0x3f];
+    out[outIdx++] = has1 ? BASE64_ASCII[(triple >> 6) & 0x3f] : PAD_BYTE;
+    out[outIdx++] = has2 ? BASE64_ASCII[triple & 0x3f] : PAD_BYTE;
   }
-  return out;
+
+  const parts: string[] = [];
+  for (let offset = 0; offset < outLen; offset += DECODE_CHUNK) {
+    const end = Math.min(offset + DECODE_CHUNK, outLen);
+    parts.push(String.fromCharCode(...out.subarray(offset, end)));
+  }
+  return parts.join("");
 }
 
 export async function readUriBase64(uri: string): Promise<string> {
@@ -155,7 +187,7 @@ export async function readUriBase64(uri: string): Promise<string> {
   return bytesToBase64(new Uint8Array(buf));
 }
 
-async function readUriArrayBuffer(uri: string): Promise<ArrayBuffer> {
+export async function readUriArrayBuffer(uri: string): Promise<ArrayBuffer> {
   try {
     const { File } = await import("expo-file-system");
     const file = new File(uri);
@@ -244,6 +276,38 @@ async function renderWebPVariant(params: {
   );
 }
 
+function validatePickedImageAsset(asset: {
+  uri: string;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  type?: string | null;
+}): void {
+  if (!asset.uri || !asset.uri.trim()) {
+    throw new Error("Could not access the selected photograph.");
+  }
+
+  if (asset.type === "video" || asset.mimeType?.startsWith("video/")) {
+    throw new Error(
+      "Videos are not permitted. Only JPEG, PNG, WebP, or HEIC photographs are allowed."
+    );
+  }
+
+  if (
+    asset.mimeType &&
+    !ALLOWED_INPUT_MIME_TYPES.has(asset.mimeType.toLowerCase())
+  ) {
+    throw new Error(
+      "Unsupported image format. Please choose a JPEG, PNG, WebP, or HEIC photograph."
+    );
+  }
+
+  if (asset.fileSize && asset.fileSize > MAX_RAW_PICKED_BYTES) {
+    throw new Error(
+      "Selected photograph is larger than 30 MB and cannot be processed safely on this device."
+    );
+  }
+}
+
 export async function processPickedImageForUpload(asset: {
   uri: string;
   fileName?: string | null;
@@ -253,55 +317,65 @@ export async function processPickedImageForUpload(asset: {
   height?: number;
   type?: string | null;
 }): Promise<ProcessedMobileImage> {
-  if (asset.type === "video" || asset.mimeType?.startsWith("video/")) {
+  validatePickedImageAsset(asset);
+
+  let mainResult;
+  let thumbResult;
+  try {
+    [mainResult, thumbResult] = await Promise.all([
+      renderWebPVariant({
+        uri: asset.uri,
+        srcWidth: asset.width,
+        srcHeight: asset.height,
+        maxEdge: MAX_DIMENSION,
+        quality: 0.82,
+      }),
+      renderWebPVariant({
+        uri: asset.uri,
+        srcWidth: asset.width,
+        srcHeight: asset.height,
+        maxEdge: THUMB_DIMENSION,
+        quality: 0.78,
+      }),
+    ]);
+  } catch {
     throw new Error(
-      "Videos are not permitted. Only JPEG, PNG, and WebP photographs are allowed."
+      "Unable to read or convert the selected photograph. Please try a JPEG, PNG, or WebP image."
     );
   }
 
-  if (
-    asset.mimeType &&
-    !ALLOWED_MIME_TYPES.has(asset.mimeType.toLowerCase())
-  ) {
-    throw new Error(
-      "Unsupported file format. Only JPEG, PNG, and WebP images are permitted."
-    );
-  }
-
-  if (asset.fileSize && asset.fileSize > MEDIA_QUOTAS.MAX_FILE_BYTES) {
-    throw new Error("Selected photograph exceeds the 5 MB maximum upload limit.");
-  }
-
-  const [mainResult, thumbResult] = await Promise.all([
-    renderWebPVariant({
-      uri: asset.uri,
-      srcWidth: asset.width,
-      srcHeight: asset.height,
-      maxEdge: MAX_DIMENSION,
-      quality: 0.82,
-    }),
-    renderWebPVariant({
-      uri: asset.uri,
-      srcWidth: asset.width,
-      srcHeight: asset.height,
-      maxEdge: THUMB_DIMENSION,
-      quality: 0.78,
-    }),
-  ]);
-
-  const [mainMeta, thumbMeta] = await Promise.all([
+  let [mainMeta, thumbMeta] = await Promise.all([
     computeFileSha256AndSize(mainResult.uri),
     computeFileSha256AndSize(thumbResult.uri),
   ]);
 
+  // Adaptive step-down if combined main + thumb exceeds safe mobile upload budget
+  const stepDownProfiles = [
+    { maxEdge: 1400, quality: 0.72 },
+    { maxEdge: 1200, quality: 0.6 },
+  ];
+  for (const profile of stepDownProfiles) {
+    if (mainMeta.byteLength + thumbMeta.byteLength <= SAFE_COMBINED_UPLOAD_BYTES) {
+      break;
+    }
+    mainResult = await renderWebPVariant({
+      uri: asset.uri,
+      srcWidth: asset.width,
+      srcHeight: asset.height,
+      maxEdge: profile.maxEdge,
+      quality: profile.quality,
+    });
+    mainMeta = await computeFileSha256AndSize(mainResult.uri);
+  }
+
+  const combinedBytes = mainMeta.byteLength + thumbMeta.byteLength;
   if (
     mainMeta.byteLength <= 0 ||
     thumbMeta.byteLength <= 0 ||
-    mainMeta.byteLength > MEDIA_QUOTAS.MAX_FILE_BYTES ||
-    thumbMeta.byteLength > MEDIA_QUOTAS.MAX_FILE_BYTES
+    combinedBytes > MEDIA_QUOTAS.MAX_FILE_BYTES
   ) {
     throw new Error(
-      "Compressed photograph exceeds the 5 MB per-upload limit."
+      "Compressed photograph exceeds the 5 MB per-upload limit. Please pick a smaller image."
     );
   }
 
@@ -316,5 +390,56 @@ export async function processPickedImageForUpload(asset: {
     height: mainResult.height,
     mainBytes: mainMeta.byteLength,
     thumbBytes: thumbMeta.byteLength,
+  };
+}
+
+export async function processCuratedCoverForUpload(asset: {
+  uri: string;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  width?: number;
+  height?: number;
+  type?: string | null;
+}): Promise<ProcessedCuratedCover> {
+  validatePickedImageAsset(asset);
+
+  const profiles = [
+    { maxEdge: CURATED_COVER_MAX_DIMENSION, quality: 0.84 },
+    { maxEdge: 1600, quality: 0.74 },
+  ];
+
+  let rendered;
+  let meta = { sha256: "", byteLength: 0 };
+
+  for (const profile of profiles) {
+    try {
+      rendered = await renderWebPVariant({
+        uri: asset.uri,
+        srcWidth: asset.width,
+        srcHeight: asset.height,
+        maxEdge: profile.maxEdge,
+        quality: profile.quality,
+      });
+    } catch {
+      throw new Error(
+        "Unable to read or convert the selected cover image. Please try a JPEG, PNG, or WebP file."
+      );
+    }
+    meta = await computeFileSha256AndSize(rendered.uri);
+    if (meta.byteLength <= SAFE_COMBINED_UPLOAD_BYTES) {
+      break;
+    }
+  }
+
+  if (!rendered || meta.byteLength <= 0 || meta.byteLength > MEDIA_QUOTAS.MAX_FILE_BYTES) {
+    throw new Error("Cover image exceeds the 5 MB upload limit.");
+  }
+
+  return {
+    uri: rendered.uri,
+    width: rendered.width,
+    height: rendered.height,
+    byteLength: meta.byteLength,
+    mimeType: "image/webp",
   };
 }

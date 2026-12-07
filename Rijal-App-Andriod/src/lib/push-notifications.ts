@@ -4,7 +4,7 @@ import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import { getPublicEnv } from "@/lib/env";
+import { getApiBaseUrl } from "@/lib/env";
 import { supabase } from "@/lib/supabase";
 
 const FALLBACK_EAS_PROJECT_ID = "76d947c5-6f7d-4f36-b4c3-fc72b602aae1";
@@ -196,7 +196,7 @@ export async function registerPushTokenOnBackend(params: {
   const token = await getCurrentAccessToken(params.accessToken);
   if (!token) return;
 
-  const { apiBaseUrl } = getPublicEnv();
+  const apiBaseUrl = getApiBaseUrl();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
 
@@ -235,7 +235,12 @@ export async function unregisterPushTokenFromBackend(params?: {
   const token = await getCurrentAccessToken(params?.accessToken);
   if (!token) return;
 
-  const { apiBaseUrl } = getPublicEnv();
+  let apiBaseUrl: string;
+  try {
+    apiBaseUrl = getApiBaseUrl();
+  } catch {
+    return;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6_000);
 
@@ -267,7 +272,7 @@ export async function nudgeBackendPushFlush(): Promise<void> {
     const token = await getCurrentAccessToken();
     if (!token) return;
 
-    const { apiBaseUrl } = getPublicEnv();
+    const apiBaseUrl = getApiBaseUrl();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6_000);
     try {

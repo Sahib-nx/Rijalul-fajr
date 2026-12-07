@@ -50,6 +50,7 @@ export default function AdminMembersScreen() {
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [activeMemberId, setActiveMemberId] = useState<string | null>(null);
 
   useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 280);
@@ -134,7 +135,7 @@ export default function AdminMembersScreen() {
         <LoadingBlock label="Loading members..." />
       ) : membersQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(membersQuery.error)}
+          error={membersQuery.error}
           onRetry={() => membersQuery.refetch()}
         />
       ) : members.length === 0 ? (
@@ -179,16 +180,39 @@ export default function AdminMembersScreen() {
                       label="Role"
                       value={m.role}
                       options={ASSIGNABLE_ROLES}
-                      onChange={async (nextRole) => {
-                        if (nextRole === m.role) return;
-                        try {
-                          await updateMember.mutateAsync({
-                            memberId: m.id,
-                            role: nextRole as UserRole,
-                          });
-                          showToast("Member role updated.", "success");
-                        } catch (err) {
-                          showToast(getErrorMessage(err), "error");
+                      onChange={(nextRole) => {
+                        if (nextRole === m.role || activeMemberId !== null) return;
+                        const applyRole = async () => {
+                          setActiveMemberId(m.id);
+                          try {
+                            await updateMember.mutateAsync({
+                              memberId: m.id,
+                              role: nextRole as UserRole,
+                            });
+                            showToast("Member role updated.", "success");
+                          } catch (err) {
+                            showToast(getErrorMessage(err), "error");
+                          } finally {
+                            setActiveMemberId(null);
+                          }
+                        };
+
+                        if (nextRole === "super_admin" || nextRole === "moderator") {
+                          Alert.alert(
+                            "Confirm Role Change",
+                            `Assign ${formatRoleLabel(nextRole as UserRole)} privileges to ${m.display_name}?`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Confirm",
+                                onPress: () => {
+                                  void applyRole();
+                                },
+                              },
+                            ]
+                          );
+                        } else {
+                          void applyRole();
                         }
                       }}
                     />
@@ -201,9 +225,11 @@ export default function AdminMembersScreen() {
                       }
                       variant={m.status === "active" ? "danger" : "secondary"}
                       size="sm"
-                      loading={updateMember.isPending}
+                      loading={activeMemberId === m.id}
+                      disabled={activeMemberId !== null}
                       onPress={() => {
                         const applyStatus = async () => {
+                          setActiveMemberId(m.id);
                           try {
                             await updateMember.mutateAsync({
                               memberId: m.id,
@@ -213,6 +239,8 @@ export default function AdminMembersScreen() {
                             showToast("Account status updated.", "success");
                           } catch (err) {
                             showToast(getErrorMessage(err), "error");
+                          } finally {
+                            setActiveMemberId(null);
                           }
                         };
 

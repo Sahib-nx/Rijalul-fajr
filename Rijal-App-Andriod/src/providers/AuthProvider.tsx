@@ -9,11 +9,30 @@ import React, {
 import type { Session, User } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import { useQueryClient } from "@tanstack/react-query";
+import { classifyAppError } from "@/lib/format";
 import {
   registerSupabaseAppStateRefresh,
   supabase,
 } from "@/lib/supabase";
 import type { Profile } from "@/types/database";
+
+function normalizeAuthError(error: { message?: string }): string {
+  const msg = (error.message ?? "").trim();
+  const lower = msg.toLowerCase();
+  if (lower.includes("invalid login credentials")) {
+    return "Incorrect email or password. Please check your details and try again.";
+  }
+  if (lower.includes("email not confirmed")) {
+    return "Please verify your email address from the confirmation link before signing in.";
+  }
+  if (lower.includes("user already registered")) {
+    return "An account with this email already exists. Try signing in instead.";
+  }
+  if (lower.includes("rate limit")) {
+    return "Too many attempts right now. Please wait a moment and try again.";
+  }
+  return classifyAppError({ message: msg }, "Authentication failed. Please try again.").message;
+}
 
 const PROFILE_COLUMNS =
   "id, display_name, avatar_url, bio, district, area, role, status, is_minor_managed, guardian_name, guardian_consent_confirmed, storage_bytes_used, created_at, updated_at";
@@ -161,7 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       password,
     });
     if (error) {
-      return { error: error.message };
+      return { error: normalizeAuthError(error) };
     }
     if (data.session) {
       setSession(data.session);
@@ -191,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (error) {
-      return { error: error.message };
+      return { error: normalizeAuthError(error) };
     }
 
     if (data.session) {
@@ -208,7 +227,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       redirectTo,
     });
     if (error) {
-      return { error: error.message };
+      return { error: normalizeAuthError(error) };
     }
     return {};
   }, []);
@@ -218,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       password: newPassword,
     });
     if (error) {
-      return { error: error.message };
+      return { error: normalizeAuthError(error) };
     }
     return {};
   }, []);

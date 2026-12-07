@@ -181,7 +181,7 @@ export default function AdminMessagesScreen() {
         <LoadingBlock label="Loading contact messages..." />
       ) : messagesQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(messagesQuery.error)}
+          error={messagesQuery.error}
           onRetry={() => messagesQuery.refetch()}
         />
       ) : filtered.length === 0 ? (
@@ -286,6 +286,10 @@ export default function AdminMessagesScreen() {
                           messageId: msg.id,
                           isRead: !msg.is_read,
                         });
+                        showToast(
+                          msg.is_read ? "Marked as unread." : "Marked as read.",
+                          "info"
+                        );
                       } catch (err) {
                         showToast(getErrorMessage(err), "error");
                       } finally {
@@ -344,9 +348,9 @@ export default function AdminMessagesScreen() {
                     size="sm"
                     leftIcon={
                       emailConfigured ? (
-                        <Send size={14} color="#FFFFFF" />
+                        <Send size={14} color={colors.textInverse} />
                       ) : (
-                        <Mail size={14} color="#FFFFFF" />
+                        <Mail size={14} color={colors.textInverse} />
                       )
                     }
                     loading={activeId === `reply:${msg.id}`}

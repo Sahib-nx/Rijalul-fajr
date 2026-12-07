@@ -34,6 +34,7 @@ export default function AdminReportsScreen() {
   const [statusFilter, setStatusFilter] = useState<"all" | "open" | "resolved">(
     "all"
   );
+  const [activeReportId, setActiveReportId] = useState<string | null>(null);
 
   const isMod = Boolean(
     isActiveMember &&
@@ -64,6 +65,7 @@ export default function AdminReportsScreen() {
 
   return (
     <ScreenWrapper
+      keyboardAvoiding
       onRefresh={() => reportsQuery.refetch()}
       refreshing={reportsQuery.isRefetching}
     >
@@ -101,7 +103,7 @@ export default function AdminReportsScreen() {
               <Text
                 style={[
                   styles.filterText,
-                  { color: active ? "#FFFFFF" : colors.textSecondary },
+                  { color: active ? colors.textInverse : colors.textSecondary },
                 ]}
               >
                 {tab.label}
@@ -115,7 +117,7 @@ export default function AdminReportsScreen() {
         <LoadingBlock label="Loading reports..." />
       ) : reportsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(reportsQuery.error)}
+          error={reportsQuery.error}
           onRetry={() => reportsQuery.refetch()}
         />
       ) : filteredReports.length === 0 ? (
@@ -189,7 +191,18 @@ export default function AdminReportsScreen() {
                       }
                     />
 
-                    <View style={styles.switchRow}>
+                    <Pressable
+                      onPress={() =>
+                        setRemoveTarget((prev) => ({
+                          ...prev,
+                          [rep.id]: !prev[rep.id],
+                        }))
+                      }
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: Boolean(removeTarget[rep.id]) }}
+                      accessibilityLabel={`Remove reported ${rep.target_type}`}
+                      style={styles.switchRow}
+                    >
                       <Text
                         style={[styles.switchLabel, { color: colors.textPrimary }]}
                       >
@@ -204,17 +217,19 @@ export default function AdminReportsScreen() {
                           false: colors.borderStrong,
                           true: colors.danger,
                         }}
-                        thumbColor="#FFFFFF"
+                        thumbColor={colors.switchThumb}
                       />
-                    </View>
+                    </Pressable>
 
                     <View style={styles.actionsRow}>
                       <Button
                         title="Resolve"
                         size="sm"
-                        loading={resolveMutation.isPending}
+                        loading={activeReportId === rep.id}
+                        disabled={activeReportId !== null}
                         onPress={() => {
                           const executeResolve = async () => {
+                            setActiveReportId(rep.id);
                             try {
                               await resolveMutation.mutateAsync({
                                 reportId: rep.id,
@@ -224,9 +239,16 @@ export default function AdminReportsScreen() {
                                   removeTarget[rep.id]
                                 ),
                               });
+                              setNotes((prev) => {
+                                const next = { ...prev };
+                                delete next[rep.id];
+                                return next;
+                              });
                               showToast("Report marked resolved.", "success");
                             } catch (err) {
                               showToast(getErrorMessage(err), "error");
+                            } finally {
+                              setActiveReportId(null);
                             }
                           };
 
@@ -254,8 +276,10 @@ export default function AdminReportsScreen() {
                         title="Dismiss"
                         variant="outline"
                         size="sm"
-                        loading={resolveMutation.isPending}
+                        loading={activeReportId === rep.id}
+                        disabled={activeReportId !== null}
                         onPress={async () => {
+                          setActiveReportId(rep.id);
                           try {
                             await resolveMutation.mutateAsync({
                               reportId: rep.id,
@@ -263,9 +287,16 @@ export default function AdminReportsScreen() {
                               resolutionNote: notes[rep.id] ?? "",
                               removeTargetContent: false,
                             });
+                            setNotes((prev) => {
+                              const next = { ...prev };
+                              delete next[rep.id];
+                              return next;
+                            });
                             showToast("Report dismissed.", "info");
                           } catch (err) {
                             showToast(getErrorMessage(err), "error");
+                          } finally {
+                            setActiveReportId(null);
                           }
                         }}
                       />
@@ -331,6 +362,7 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: SPACING.sm,
     marginBottom: SPACING.md,
   },

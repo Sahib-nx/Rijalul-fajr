@@ -1,7 +1,7 @@
 import { createClient, type SupportedStorage } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
-import { getPublicEnv } from "@/lib/env";
+import { getSupabaseEnv } from "@/lib/env";
 
 const CHUNK_SIZE = 1800; // Safe margin under Android Keystore/SecureStore 2048-byte limit
 const CHUNK_COUNT_SUFFIX = "__chunks";
@@ -100,14 +100,21 @@ const secureStoreAdapter: SupportedStorage = {
   removeItem: removeItemChunked,
 };
 
-const { supabaseUrl, supabaseAnonKey } = getPublicEnv();
+const { supabaseUrl, supabaseAnonKey } = getSupabaseEnv();
 
 const SUPABASE_FETCH_TIMEOUT_MS = 12_000;
+const SUPABASE_STORAGE_UPLOAD_TIMEOUT_MS = 90_000;
 
 async function fetchWithTimeout(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<Response> {
+  const urlStr = typeof input === "string" ? input : input.toString();
+  const isStorageTransfer = urlStr.includes("/storage/v1/object/");
+  const timeoutMs = isStorageTransfer
+    ? SUPABASE_STORAGE_UPLOAD_TIMEOUT_MS
+    : SUPABASE_FETCH_TIMEOUT_MS;
+
   const controller = new AbortController();
   const parentSignal = init?.signal;
   if (parentSignal?.aborted) {
@@ -120,7 +127,7 @@ async function fetchWithTimeout(
     );
   }
 
-  const timer = setTimeout(() => controller.abort(), SUPABASE_FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(input, { ...init, signal: controller.signal });
   } finally {

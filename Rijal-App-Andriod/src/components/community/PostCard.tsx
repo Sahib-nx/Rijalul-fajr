@@ -126,7 +126,7 @@ export const PostCard = memo(function PostCard({
                 style={[
                   styles.authorName,
                   {
-                    color: colors.primary,
+                    color: colors.heading,
                     fontFamily: FONT_FAMILIES.bodyBold,
                   },
                 ]}
@@ -195,16 +195,27 @@ export const PostCard = memo(function PostCard({
       </Pressable>
 
       {images.length > 0 ? (
-        <View style={styles.mediaRow}>
+        <View
+          style={[
+            styles.mediaRow,
+            images.length > 2 && styles.mediaWrap,
+          ]}
+        >
           {images.map((img, idx) => {
             const thumb = img.resolved_thumbnail_url ?? img.resolved_url ?? "";
             return (
               <Pressable
                 key={img.id}
                 onPress={() => setLightboxIndex(idx)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open post photo ${idx + 1} of ${images.length}`}
                 style={[
                   styles.mediaTile,
-                  images.length === 1 ? styles.mediaSingle : styles.mediaHalf,
+                  images.length === 1
+                    ? styles.mediaSingle
+                    : images.length === 2
+                    ? styles.mediaHalf
+                    : styles.mediaThird,
                   { backgroundColor: colors.surfaceLow },
                 ]}
               >
@@ -300,7 +311,13 @@ export const PostCard = memo(function PostCard({
                   }
                 : null,
             ]}
-            accessibilityLabel="Encourage post"
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(post.viewer_has_reacted) }}
+            accessibilityLabel={
+              post.viewer_has_reacted
+                ? `Encouraged post (${post.reaction_count ?? 0})`
+                : `Encourage post (${post.reaction_count ?? 0})`
+            }
           >
             {activeReactionMeta ? (
               <Text style={styles.activeEmoji}>{activeReactionMeta.emoji}</Text>
@@ -334,6 +351,7 @@ export const PostCard = memo(function PostCard({
           <Pressable
             onPress={() => setPickerOpen((prev) => !prev)}
             hitSlop={8}
+            accessibilityRole="button"
             accessibilityLabel="Choose reaction"
             style={[
               styles.pickerTrigger,
@@ -356,7 +374,8 @@ export const PostCard = memo(function PostCard({
               if (!hideDetailLink) setCommentsOpen(true);
             }}
             style={styles.actionPill}
-            accessibilityLabel="Open comments"
+            accessibilityRole="button"
+            accessibilityLabel={`Open comments (${post.comment_count ?? 0})`}
           >
             <MessageCircle size={18} color={colors.textMuted} />
             <Text
@@ -384,6 +403,9 @@ export const PostCard = memo(function PostCard({
         {!hideDetailLink ? (
           <Pressable
             onPress={() => router.push(`/post/${post.id}`)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Read full thread"
             style={styles.detailBtn}
           >
             <Text
@@ -481,6 +503,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: SPACING.sm,
   },
+  mediaWrap: {
+    flexWrap: "wrap",
+  },
   mediaTile: {
     borderRadius: RADII.md,
     overflow: "hidden",
@@ -488,10 +513,16 @@ const styles = StyleSheet.create({
   },
   mediaSingle: {
     flex: 1,
-    height: 206,
+    height: undefined,
+    minHeight: 180,
+    aspectRatio: 16 / 10,
   },
   mediaHalf: {
     flex: 1,
+  },
+  mediaThird: {
+    width: "48%",
+    flexGrow: 1,
   },
   mediaImage: {
     width: "100%",
@@ -499,30 +530,34 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
+    rowGap: SPACING.xs,
+    columnGap: SPACING.sm,
     paddingTop: SPACING.sm + 2,
     borderTopWidth: 1,
   },
   footerLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.md,
+    gap: SPACING.sm + 2,
   },
   actionPill: {
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: RADII.pill,
     borderWidth: 1,
     borderColor: "transparent",
   },
   pickerTrigger: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -564,6 +599,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
   },
   detailBtn: {
+    minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
     gap: 2,

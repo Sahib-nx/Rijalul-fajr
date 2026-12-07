@@ -194,14 +194,19 @@ export default function AdminEventsScreen() {
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       allowsMultipleSelection: false,
-      quality: 0.85,
+      quality: 1,
     });
     if (picked.canceled || !picked.assets.length) return;
 
+    const asset = picked.assets[0];
     setUploadingCover(true);
     try {
       const uploaded = await uploadCuratedEventCoverMobileApi({
-        uri: picked.assets[0].uri,
+        uri: asset.uri,
+        mimeType: asset.mimeType,
+        fileSize: asset.fileSize,
+        width: asset.width,
+        height: asset.height,
       });
       setCoverImageUrl(uploaded.url);
       setCoverMediaAssetId(uploaded.assetId);
@@ -306,7 +311,7 @@ export default function AdminEventsScreen() {
             title={showForm ? "Close" : "New"}
             size="sm"
             variant={showForm ? "outline" : "primary"}
-            leftIcon={!showForm ? <Plus size={15} color="#FFFFFF" /> : undefined}
+            leftIcon={!showForm ? <Plus size={15} color={colors.textInverse} /> : undefined}
             onPress={() => {
               if (showForm) resetForm();
               else {
@@ -485,7 +490,7 @@ export default function AdminEventsScreen() {
               value={registrationRequired}
               onValueChange={setRegistrationRequired}
               trackColor={{ false: colors.borderStrong, true: colors.primary }}
-              thumbColor="#FFFFFF"
+              thumbColor={colors.switchThumb}
             />
           </View>
 
@@ -522,7 +527,7 @@ export default function AdminEventsScreen() {
         <LoadingBlock label="Loading events..." />
       ) : eventsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(eventsQuery.error)}
+          error={eventsQuery.error}
           onRetry={() => eventsQuery.refetch()}
         />
       ) : tab === "events" ? (
@@ -633,19 +638,32 @@ export default function AdminEventsScreen() {
                       variant="outline"
                       loading={activeEventId === ev.id}
                       disabled={activeEventId !== null}
-                      onPress={async () => {
-                        setActiveEventId(ev.id);
-                        try {
-                          await toggleStatusMutation.mutateAsync({
-                            eventId: ev.id,
-                            status: "cancelled",
-                          });
-                          showToast("Event cancelled.", "info");
-                        } catch (err) {
-                          showToast(getErrorMessage(err), "error");
-                        } finally {
-                          setActiveEventId(null);
-                        }
+                      onPress={() => {
+                        Alert.alert(
+                          "Cancel Event",
+                          `Mark "${ev.title}" as cancelled?`,
+                          [
+                            { text: "Keep Active", style: "cancel" },
+                            {
+                              text: "Cancel Event",
+                              style: "destructive",
+                              onPress: async () => {
+                                setActiveEventId(ev.id);
+                                try {
+                                  await toggleStatusMutation.mutateAsync({
+                                    eventId: ev.id,
+                                    status: "cancelled",
+                                  });
+                                  showToast("Event cancelled.", "info");
+                                } catch (err) {
+                                  showToast(getErrorMessage(err), "error");
+                                } finally {
+                                  setActiveEventId(null);
+                                }
+                              },
+                            },
+                          ]
+                        );
                       }}
                     />
                   ) : null}
@@ -653,7 +671,7 @@ export default function AdminEventsScreen() {
                     title="Delete"
                     size="sm"
                     variant="danger"
-                    leftIcon={<Trash2 size={14} color="#FFFFFF" />}
+                    leftIcon={<Trash2 size={14} color={colors.danger} />}
                     loading={activeEventId === ev.id}
                     disabled={activeEventId !== null}
                     onPress={() => {

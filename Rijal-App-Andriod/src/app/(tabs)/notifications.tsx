@@ -125,6 +125,8 @@ export default function NotificationsScreen() {
       <Pressable
         key={item.id}
         onPress={() => handleOpenNotification(item)}
+        accessibilityRole="button"
+        accessibilityLabel={`${unread ? "Unread notification: " : ""}${item.title}. ${item.body}`}
       >
         <GlassCard
           variant={unread ? "glass" : "surface"}
@@ -153,7 +155,7 @@ export default function NotificationsScreen() {
                   style={[
                     styles.title,
                     {
-                      color: unread ? colors.primary : colors.textPrimary,
+                      color: colors.heading,
                       fontFamily: FONT_FAMILIES.bodyBold,
                     },
                   ]}
@@ -214,7 +216,8 @@ export default function NotificationsScreen() {
         rightSlot={
           unreadCount > 0 ? (
             <Button
-              title={`Mark all read (${unreadCount})`}
+              title={`Mark read (${unreadCount})`}
+              accessibilityLabel={`Mark all ${unreadCount} notifications as read`}
               variant="secondary"
               size="sm"
               leftIcon={<CheckCheck size={14} color={colors.primary} />}
@@ -238,7 +241,7 @@ export default function NotificationsScreen() {
         <CardListSkeleton count={4} />
       ) : notificationsQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(notificationsQuery.error)}
+          error={notificationsQuery.error}
           onRetry={() => notificationsQuery.refetch()}
         />
       ) : items.length === 0 ? (

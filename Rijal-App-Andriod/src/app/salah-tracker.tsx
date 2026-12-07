@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { ChevronLeft, ChevronRight, Flame, RotateCcw } from "lucide-react-native";
 import { Badge } from "@/components/ui/Badge";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -45,6 +51,7 @@ export default function SalahTrackerScreen() {
 
   const todayYmd = getTodayYmd();
   const [selectedDate, setSelectedDate] = useState(todayYmd);
+  const [pendingPrayer, setPendingPrayer] = useState<PrayerName | null>(null);
 
   // Dynamically expand query window when browsing older dates so older logs always load
   const defaultStart = addDaysYmd(todayYmd, -30);
@@ -107,6 +114,7 @@ export default function SalahTrackerScreen() {
     prayerName: PrayerName,
     status: SalahStatus
   ) => {
+    setPendingPrayer(prayerName);
     try {
       await upsertMutation.mutateAsync({
         prayerDate: selectedDate,
@@ -115,17 +123,23 @@ export default function SalahTrackerScreen() {
       });
     } catch (err) {
       showToast(getErrorMessage(err), "error");
+    } finally {
+      setPendingPrayer(null);
     }
   };
 
-  const handleClear = async (prayerName: PrayerName) => {
+  const handleClear = async (prayerName: PrayerName, label: string) => {
+    setPendingPrayer(prayerName);
     try {
       await clearMutation.mutateAsync({
         prayerDate: selectedDate,
         prayerName,
       });
+      showToast(`Cleared ${label} log.`, "info");
     } catch (err) {
       showToast(getErrorMessage(err), "error");
+    } finally {
+      setPendingPrayer(null);
     }
   };
 
@@ -171,7 +185,7 @@ export default function SalahTrackerScreen() {
           <Text
             style={[
               styles.summaryValue,
-              { color: colors.primary, fontFamily: FONT_FAMILIES.monoBold },
+              { color: colors.heading, fontFamily: FONT_FAMILIES.monoBold },
             ]}
           >
             {fajr30Stats.onTime}
@@ -231,7 +245,7 @@ export default function SalahTrackerScreen() {
         <LoadingBlock label="Loading prayer records..." />
       ) : entriesQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(entriesQuery.error)}
+          error={entriesQuery.error}
           onRetry={() => entriesQuery.refetch()}
         />
       ) : (
@@ -241,6 +255,7 @@ export default function SalahTrackerScreen() {
             const adhanSlot = selectedPrayerTimes.slots.find(
               (s) => s.key === prayer.key
             );
+            const isSavingThis = pendingPrayer === prayer.key;
             return (
               <GlassCard
                 key={prayer.key}
@@ -249,13 +264,13 @@ export default function SalahTrackerScreen() {
                 style={styles.prayerCard}
               >
                 <View style={styles.prayerHead}>
-                  <View>
+                  <View style={styles.prayerLeft}>
                     <View style={styles.prayerTitleRow}>
                       <Text
                         style={[
                           styles.prayerTitle,
                           {
-                            color: colors.primary,
+                            color: colors.heading,
                             fontFamily: FONT_FAMILIES.headline,
                           },
                         ]}
@@ -286,6 +301,9 @@ export default function SalahTrackerScreen() {
                     </Text>
                   </View>
                   <View style={styles.prayerRight}>
+                    {isSavingThis ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : null}
                     {current ? (
                       <>
                         <Badge
@@ -293,8 +311,10 @@ export default function SalahTrackerScreen() {
                           tone={SALAH_STATUS_META[current].tone}
                         />
                         <Pressable
-                          onPress={() => void handleClear(prayer.key)}
-                          hitSlop={8}
+                          onPress={() => void handleClear(prayer.key, prayer.label)}
+                          disabled={isSavingThis}
+                          hitSlop={10}
+                          accessibilityRole="button"
                           accessibilityLabel={`Clear ${prayer.label}`}
                         >
                           <RotateCcw size={15} color={colors.textMuted} />
@@ -312,7 +332,11 @@ export default function SalahTrackerScreen() {
                     return (
                       <Pressable
                         key={st}
+                        disabled={isSavingThis}
                         onPress={() => void handleSelectStatus(prayer.key, st)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active, disabled: isSavingThis }}
+                        accessibilityLabel={`${prayer.label}: ${SALAH_STATUS_META[st].shortLabel}`}
                         style={[
                           styles.statusChip,
                           {
@@ -322,6 +346,7 @@ export default function SalahTrackerScreen() {
                             borderColor: active
                               ? colors.primary
                               : colors.border,
+                            opacity: isSavingThis ? 0.65 : 1,
                           },
                         ]}
                       >
@@ -379,10 +404,16 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.md,
   },
   dateBtn: {
-    padding: 6,
+    minWidth: 42,
+    minHeight: 42,
+    alignItems: "center",
+    justifyContent: "center",
   },
   dateCenter: {
+    flex: 1,
     flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
     alignItems: "center",
     gap: SPACING.sm,
   },
@@ -399,6 +430,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: SPACING.sm,
+  },
+  prayerLeft: {
+    flex: 1,
+    minWidth: 0,
   },
   prayerTitleRow: {
     flexDirection: "row",
@@ -426,8 +462,10 @@ const styles = StyleSheet.create({
     gap: SPACING.xs + 2,
   },
   statusChip: {
+    minHeight: 38,
+    justifyContent: "center",
     paddingHorizontal: SPACING.md,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: RADII.pill,
     borderWidth: 1,
   },

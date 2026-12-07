@@ -150,7 +150,7 @@ export default function ResourcesScreen() {
         <CardListSkeleton count={4} />
       ) : resourcesQuery.isError ? (
         <ErrorState
-          message={getErrorMessage(resourcesQuery.error)}
+          error={resourcesQuery.error}
           onRetry={() => resourcesQuery.refetch()}
         />
       ) : items.length === 0 ? (
@@ -250,7 +250,7 @@ export default function ResourcesScreen() {
                       style={[
                         styles.title,
                         {
-                          color: colors.primary,
+                          color: colors.heading,
                           fontFamily: FONT_FAMILIES.bodyBold,
                         },
                       ]}

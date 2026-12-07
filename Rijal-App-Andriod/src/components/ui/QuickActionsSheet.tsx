@@ -35,7 +35,7 @@ interface QuickActionsSheetProps {
 }
 
 export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { isAuthenticated, isActiveMember, profile, signOut } = useAuth();
   const isStaff = Boolean(
     isActiveMember &&
@@ -81,7 +81,7 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
       onRequestClose={onClose}
     >
       <Pressable
-        style={[styles.backdrop, { backgroundColor: "rgba(7, 29, 22, 0.56)" }]}
+        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}
         onPress={onClose}
       >
         <Pressable
@@ -89,9 +89,7 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
           style={[
             styles.sheet,
             {
-              backgroundColor: isDark
-                ? "rgba(14, 59, 46, 0.96)"
-                : "rgba(255, 255, 255, 0.96)",
+              backgroundColor: colors.surfaceElevated,
               borderColor: colors.glassBorder,
               paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.sm,
             },
@@ -108,7 +106,7 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
               <Text
                 style={[
                   styles.sheetTitle,
-                  { color: colors.primary, fontFamily: FONT_FAMILIES.headline },
+                  { color: colors.heading, fontFamily: FONT_FAMILIES.headline },
                 ]}
               >
                 Quick Actions Drawer
@@ -119,6 +117,8 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
             </View>
             <Pressable
               onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
               accessibilityLabel="Close quick actions"
               style={[
                 styles.closeBtn,
@@ -139,6 +139,8 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
                 <Pressable
                   key={item.path}
                   onPress={() => navigate(item.path)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
                   style={({ pressed }) => [
                     styles.tile,
                     {
@@ -154,7 +156,7 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
                     style={[
                       styles.tileLabel,
                       {
-                        color: colors.primary,
+                        color: colors.heading,
                         fontFamily: FONT_FAMILIES.bodyBold,
                       },
                     ]}
@@ -173,7 +175,7 @@ export function QuickActionsSheet({ visible, onClose }: QuickActionsSheetProps) 
                   styles.tile,
                   {
                     backgroundColor: colors.tertiarySoft,
-                    borderColor: "rgba(255, 91, 26, 0.35)",
+                    borderColor: colors.amberBorder,
                   },
                 ]}
               >
@@ -274,7 +276,10 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.sm,
   },
   tile: {
-    width: "48.6%",
+    width: "48%",
+    flexGrow: 1,
+    minWidth: 130,
+    minHeight: 46,
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.sm,

@@ -15,10 +15,11 @@ export type BadgeTone =
 interface BadgeProps {
   label: string;
   tone?: BadgeTone;
+  icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Badge({ label, tone = "neutral", style }: BadgeProps) {
+export function Badge({ label, tone = "neutral", icon, style }: BadgeProps) {
   const { colors } = useTheme();
 
   const palette = (() => {
@@ -42,12 +43,14 @@ export function Badge({ label, tone = "neutral", style }: BadgeProps) {
 
   return (
     <View style={[styles.badge, { backgroundColor: palette.bg }, style]}>
+      {icon}
       <Text
         style={[
           styles.label,
           { color: palette.fg, fontFamily: FONT_FAMILIES.bodyBold },
         ]}
         numberOfLines={1}
+        maxFontSizeMultiplier={1.3}
       >
         {label}
       </Text>
@@ -58,13 +61,18 @@ export function Badge({ label, tone = "neutral", style }: BadgeProps) {
 const styles = StyleSheet.create({
   badge: {
     alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     paddingHorizontal: SPACING.sm + 2,
     paddingVertical: SPACING.xs,
     borderRadius: RADII.pill,
+    maxWidth: "100%",
   },
   label: {
     fontSize: 11,
     lineHeight: 15,
     letterSpacing: 0.3,
+    flexShrink: 1,
   },
 });

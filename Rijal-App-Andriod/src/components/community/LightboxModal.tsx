@@ -123,7 +123,7 @@ export function LightboxModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(7, 29, 22, 0.96)",
+    backgroundColor: "rgba(6, 11, 22, 0.96)",
     justifyContent: "space-between",
   },
   topBar: {
@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   counter: {
-    color: "#D6F7E8",
+    color: "#A7B4C4",
     fontSize: 14,
     fontWeight: "700",
   },
@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.sm,
   },
   captionText: {
-    color: "#F4F7F5",
+    color: "#EEF2F6",
     fontSize: 13.5,
     lineHeight: 19,
     textAlign: "center",

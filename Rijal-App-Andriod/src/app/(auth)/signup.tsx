@@ -160,7 +160,13 @@ export default function SignupScreen() {
               },
             ]}
           >
-            <View style={styles.switchRow}>
+            <Pressable
+              onPress={() => setIsMinorManaged((v) => !v)}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: isMinorManaged }}
+              accessibilityLabel="Youth or minor-managed account"
+              style={styles.switchRow}
+            >
               <View style={styles.switchCopy}>
                 <Text
                   style={[styles.switchTitle, { color: colors.textPrimary }]}
@@ -178,9 +184,9 @@ export default function SignupScreen() {
                   false: colors.borderStrong,
                   true: colors.primary,
                 }}
-                thumbColor="#FFFFFF"
+                thumbColor={colors.switchThumb}
               />
-            </View>
+            </Pressable>
 
             {isMinorManaged ? (
               <View style={styles.guardianFields}>
@@ -191,7 +197,13 @@ export default function SignupScreen() {
                   onChangeText={setGuardianName}
                   error={errors.guardianName}
                 />
-                <View style={styles.consentRow}>
+                <Pressable
+                  onPress={() => setGuardianConsentConfirmed((v) => !v)}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: guardianConsentConfirmed }}
+                  accessibilityLabel="Confirm parent or guardian consent"
+                  style={styles.consentRow}
+                >
                   <Switch
                     value={guardianConsentConfirmed}
                     onValueChange={setGuardianConsentConfirmed}
@@ -199,7 +211,7 @@ export default function SignupScreen() {
                       false: colors.borderStrong,
                       true: colors.primary,
                     }}
-                    thumbColor="#FFFFFF"
+                    thumbColor={colors.switchThumb}
                   />
                   <Text
                     style={[styles.consentText, { color: colors.textPrimary }]}
@@ -207,7 +219,7 @@ export default function SignupScreen() {
                     I am the parent/legal guardian or have obtained explicit
                     guardian consent for this account.
                   </Text>
-                </View>
+                </Pressable>
                 {errors.guardianConsentConfirmed ? (
                   <Text style={[styles.errText, { color: colors.danger }]}>
                     {errors.guardianConsentConfirmed}
@@ -221,6 +233,7 @@ export default function SignupScreen() {
             title="Create Account"
             onPress={handleSignup}
             loading={submitting}
+            loadingLabel="Creating account..."
             fullWidth
             size="lg"
           />
@@ -231,7 +244,12 @@ export default function SignupScreen() {
         <Text style={[styles.footerMuted, { color: colors.textMuted }]}>
           Already have an account?
         </Text>
-        <Pressable onPress={() => router.replace("/(auth)/login")}>
+        <Pressable
+          onPress={() => router.replace("/(auth)/login")}
+          hitSlop={8}
+          accessibilityRole="button"
+          style={{ minHeight: 36, justifyContent: "center" }}
+        >
           <Text style={[styles.linkText, { color: colors.primary }]}>
             Sign in
           </Text>

@@ -85,7 +85,7 @@ export function PickerField({
         animationType="slide"
         onRequestClose={() => setOpen(false)}
       >
-        <View style={styles.backdrop}>
+        <View style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setOpen(false)}
@@ -206,7 +206,6 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(7, 29, 22, 0.55)",
     justifyContent: "flex-end",
   },
   sheet: {
