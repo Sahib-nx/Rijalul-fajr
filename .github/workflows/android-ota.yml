@@ -31,8 +31,8 @@ on:
         type: string
 
 concurrency:
-  group: android-ota-${{ github.ref }}-${{ github.event.inputs.target_channel || 'preview' }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.target_channel != 'production' }}
+  group: android-ota-${{ github.ref }}-${{ github.event_name == 'push' && 'production' || github.event.inputs.target_channel || 'preview' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target_channel == 'preview') }}
 
 permissions:
   contents: read
@@ -102,8 +102,8 @@ jobs:
     name: Publish OTA Update to Staging (preview)
     needs: validate
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.target_channel == 'preview')
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.target_channel == 'preview'
     runs-on: ubuntu-latest
     environment: preview
     defaults:
@@ -160,15 +160,14 @@ jobs:
             --non-interactive
 
   publish-production:
-    name: Publish OTA Update to Production (Approval Required)
+    name: Publish OTA Update to Production
     needs: validate
     if: >-
-      github.event_name == 'workflow_dispatch' &&
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.event.inputs.target_channel == 'production'
+      github.event.inputs.target_channel == 'production')
     runs-on: ubuntu-latest
-    # Configure Required Reviewers on GitHub Environment "production" so every
-    # production OTA update requires explicit human approval before publishing.
     environment: production
     defaults:
       run:
