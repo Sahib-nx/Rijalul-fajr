@@ -14,8 +14,10 @@ export const EXPECTED_GITHUB_RELEASE_URL_PREFIX =
 export const APK_MIME_TYPE = "application/vnd.android.package-archive";
 export const APK_CACHE_FILENAME = "rijal-al-fajr-update.apk";
 
-export const MANIFEST_REQUEST_TIMEOUT_MS = 8_000;
+export const MANIFEST_REQUEST_TIMEOUT_MS = 12_000;
 export const MAX_REASONABLE_APK_BYTES = 512 * 1024 * 1024;
+
+const RETRYABLE_MANIFEST_HTTP_STATUSES = new Set([408, 502, 503, 504]);
 
 const DISMISSED_VERSION_CODE_KEY = "rijal_dismissed_apk_version_code_v1";
 
@@ -77,11 +79,17 @@ export class ApkUpdaterError extends Error {
     | "size_mismatch"
     | "checksum_mismatch"
     | "install_unavailable";
+  readonly diagnostic?: string;
 
-  constructor(code: ApkUpdaterError["code"], message: string) {
+  constructor(
+    code: ApkUpdaterError["code"],
+    message: string,
+    opts?: { diagnostic?: string }
+  ) {
     super(message);
     this.name = "ApkUpdaterError";
     this.code = code;
+    this.diagnostic = opts?.diagnostic;
   }
 }
 
@@ -342,6 +350,102 @@ export async function clearDismissedApkVersionCode(): Promise<void> {
   }
 }
 
+function redactSensitiveUrlDetails(input: string): string {
+  return input
+    .replace(/https?:\/\/[^\s"'<>()]+/gi, (matchedUrl) => {
+      try {
+        const parsed = new URL(matchedUrl);
+        return parsed.hostname ? `https://${parsed.hostname}/[redacted]` : "[url]";
+      } catch {
+        return "[url]";
+      }
+    })
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [redacted]")
+    .replace(/\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[jwt]")
+    .replace(
+      /([?&](?:sig|jwt|token|auth|key|secret|se|skt|ske|sp)=)[^&\s]+/gi,
+      "$1[redacted]"
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function sanitizeManifestFetchDiagnostic(error: unknown): string | undefined {
+  if (!error) return undefined;
+  if (typeof error === "string") {
+    const cleaned = redactSensitiveUrlDetails(error).slice(0, 120);
+    return cleaned || undefined;
+  }
+  if (typeof error !== "object") return undefined;
+
+  const record = error as {
+    name?: unknown;
+    code?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  const name =
+    typeof record.name === "string" && record.name.trim() && record.name !== "Error"
+      ? record.name.trim()
+      : "";
+  const code =
+    typeof record.code === "string" || typeof record.code === "number"
+      ? String(record.code).trim()
+      : "";
+  const rawMessage =
+    typeof record.message === "string" ? record.message.trim() : "";
+  const scrubbedMessage = rawMessage
+    ? redactSensitiveUrlDetails(rawMessage).slice(0, 100)
+    : "";
+
+  let summary = [name, code ? `code=${code}` : "", scrubbedMessage]
+    .filter(Boolean)
+    .join(": ");
+
+  if (!summary && record.cause !== undefined) {
+    summary = sanitizeManifestFetchDiagnostic(record.cause) ?? "";
+  }
+
+  return summary ? summary.slice(0, 120) : undefined;
+}
+
+function isFetchTimeoutOrAbort(
+  error: unknown,
+  didTimeOut: boolean,
+  signal: AbortSignal
+): boolean {
+  if (didTimeOut || signal.aborted) {
+    return true;
+  }
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const record = error as {
+    name?: unknown;
+    message?: unknown;
+    cause?: unknown;
+  };
+  if (record.name === "AbortError") {
+    return true;
+  }
+  if (
+    typeof record.message === "string" &&
+    /\b(?:fetch request has been canceled|operation was aborted|timed out|timeout)\b/i.test(
+      record.message
+    )
+  ) {
+    return true;
+  }
+  if (
+    record.cause &&
+    typeof record.cause === "object" &&
+    (record.cause as { name?: unknown }).name === "AbortError"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 let inFlightManifestFetch: Promise<ApkReleaseManifest> | null = null;
 
 export async function fetchLatestApkManifest(options?: {
@@ -352,68 +456,111 @@ export async function fetchLatestApkManifest(options?: {
   }
 
   const timeoutMs = options?.timeoutMs ?? MANIFEST_REQUEST_TIMEOUT_MS;
+  const maxAttempts = 2;
 
   inFlightManifestFetch = (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort();
-    }, timeoutMs);
-
     try {
-      const response = await fetch(APK_LATEST_MANIFEST_URL, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          "Cache-Control": "no-cache",
-        },
-        signal: controller.signal,
-      });
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const controller = new AbortController();
+        let didTimeOut = false;
+        const timer = setTimeout(() => {
+          didTimeOut = true;
+          controller.abort();
+        }, timeoutMs);
 
-      if (!response.ok) {
-        if (response.status === 404) {
+        try {
+          const response = await fetch(APK_LATEST_MANIFEST_URL, {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "Cache-Control": "no-cache",
+            },
+            credentials: "omit",
+            redirect: "follow",
+            signal: controller.signal,
+          });
+
+          if (!response.ok) {
+            if (response.status === 404) {
+              throw new ApkUpdaterError(
+                "manifest_fetch",
+                "No published APK release was found yet.",
+                { diagnostic: "HTTP 404" }
+              );
+            }
+            if (
+              attempt < maxAttempts &&
+              RETRYABLE_MANIFEST_HTTP_STATUSES.has(response.status)
+            ) {
+              clearTimeout(timer);
+              await new Promise((resolve) =>
+                setTimeout(resolve, Math.min(350, timeoutMs))
+              );
+              continue;
+            }
+            throw new ApkUpdaterError(
+              "manifest_fetch",
+              `Update server responded with HTTP ${response.status}.`,
+              { diagnostic: `HTTP ${response.status}` }
+            );
+          }
+
+          const rawText = await response.text();
+          let payload: unknown;
+          try {
+            payload = JSON.parse(rawText.replace(/^\uFEFF/, ""));
+          } catch {
+            throw new ApkUpdaterError(
+              "manifest_invalid",
+              "Update server returned invalid JSON."
+            );
+          }
+
+          return parseAndValidateApkManifest(payload);
+        } catch (error) {
+          if (error instanceof ApkUpdaterError) {
+            throw error;
+          }
+
+          const timedOut = isFetchTimeoutOrAbort(
+            error,
+            didTimeOut,
+            controller.signal
+          );
+          if (timedOut) {
+            throw new ApkUpdaterError(
+              "manifest_fetch",
+              "Update check timed out. Please check your internet connection.",
+              { diagnostic: sanitizeManifestFetchDiagnostic(error) ?? "timeout" }
+            );
+          }
+
+          if (attempt < maxAttempts) {
+            clearTimeout(timer);
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(350, timeoutMs))
+            );
+            continue;
+          }
+
+          const diagnostic = sanitizeManifestFetchDiagnostic(error);
           throw new ApkUpdaterError(
             "manifest_fetch",
-            "No published APK release was found yet."
+            diagnostic
+              ? `Unable to reach GitHub Releases to check for updates (${diagnostic}).`
+              : "Unable to reach GitHub Releases to check for updates.",
+            { diagnostic }
           );
+        } finally {
+          clearTimeout(timer);
         }
-        throw new ApkUpdaterError(
-          "manifest_fetch",
-          `Update server responded with HTTP ${response.status}.`
-        );
       }
 
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new ApkUpdaterError(
-          "manifest_invalid",
-          "Update server returned invalid JSON."
-        );
-      }
-
-      return parseAndValidateApkManifest(payload);
-    } catch (error) {
-      if (error instanceof ApkUpdaterError) {
-        throw error;
-      }
-      if (
-        error &&
-        typeof error === "object" &&
-        "name" in error &&
-        (error as { name?: unknown }).name === "AbortError"
-      ) {
-        throw new ApkUpdaterError(
-          "manifest_fetch",
-          "Update check timed out. Please check your internet connection."
-        );
-      }
       throw new ApkUpdaterError(
         "manifest_fetch",
         "Unable to reach GitHub Releases to check for updates."
       );
     } finally {
-      clearTimeout(timer);
       inFlightManifestFetch = null;
     }
   })();

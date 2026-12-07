@@ -504,4 +504,117 @@ describe("Android APK auto-updater (apk-updater.ts)", () => {
     assert.equal(retryOutcome.mode, "in_app_installer");
     assert.equal(apkUpdater.isApkDownloadInProgress(), false);
   });
+
+  it("parses application/octet-stream live-format manifests with credentials=omit and redirect=follow", async () => {
+    setInstalledMock({ nativeBuildVersion: "3" });
+    let capturedInit = null;
+    const livePayload = {
+      schemaVersion: 1,
+      packageId: "org.rijalalfajr.kashmir",
+      version: "1.0.1",
+      versionCode: 4,
+      fingerprint: "9e1f27cf8658a659fbd5d53372447ce89bd48516",
+      apkUrl:
+        "https://github.com/Sahib-nx/Rijalul-fajr/releases/download/android-vc4/rijal-al-fajr-v1.0.1-vc4.apk",
+      sha256:
+        "961ae844f1ad94e756320b56ce80e91a2137572b9f35e4a77581afee8201feec",
+      sizeBytes: 111916260,
+      releaseNotes:
+        "Add automated Android APK release and update pipeline (4fa9af3)",
+      publishedAt: "2026-12-07T15:44:23.236Z",
+    };
+
+    globalThis.fetch = async (_url, init) => {
+      capturedInit = init;
+      return new Response(`\uFEFF${JSON.stringify(livePayload)}`, {
+        status: 200,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-disposition": "attachment; filename=latest.json",
+        },
+      });
+    };
+
+    const result = await apkUpdater.checkForApkUpdate({
+      respectDismissal: false,
+    });
+    assert.equal(capturedInit?.credentials, "omit");
+    assert.equal(capturedInit?.redirect, "follow");
+    assert.equal(result.status, "update_available");
+    assert.equal(result.strategy, "browser_handoff");
+    assert.equal(result.manifest?.versionCode, 4);
+  });
+
+  it("classifies expo/fetch FetchError cancellations and mid-body stream aborts as timeouts, retries transient errors, and redacts signed URLs", async () => {
+    setInstalledMock({ nativeBuildVersion: "3" });
+
+    // 1. expo/fetch wraps native request cancellation in FetchError (name === "Error", not "AbortError")
+    globalThis.fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new Error("fetch failed: Fetch request has been canceled"));
+        });
+      });
+
+    const expoTimeoutResult = await apkUpdater.checkForApkUpdate({
+      timeoutMs: 25,
+    });
+    assert.equal(expoTimeoutResult.status, "error");
+    assert.match(expoTimeoutResult.errorMessage ?? "", /timed out/i);
+
+    // 2. Mid-body stream abort during response.text() must report timeout, not invalid JSON
+    globalThis.fetch = async (_url, init) => ({
+      ok: true,
+      status: 200,
+      text: () =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("fetch failed: Fetch request has been canceled"));
+          });
+        }),
+    });
+
+    const bodyTimeoutResult = await apkUpdater.checkForApkUpdate({
+      timeoutMs: 25,
+    });
+    assert.equal(bodyTimeoutResult.status, "error");
+    assert.match(bodyTimeoutResult.errorMessage ?? "", /timed out/i);
+
+    // 3. Transient network error recovers cleanly on retry without failing
+    let attemptCount = 0;
+    const recoveredManifest = makeValidManifest({ versionCode: 4 });
+    globalThis.fetch = async () => {
+      attemptCount += 1;
+      if (attemptCount === 1) {
+        throw new Error("Connection reset by peer");
+      }
+      return new Response(JSON.stringify(recoveredManifest), { status: 200 });
+    };
+    const recovered = await apkUpdater.checkForApkUpdate({ timeoutMs: 200 });
+    assert.equal(attemptCount, 2);
+    assert.equal(recovered.status, "update_available");
+
+    // 4. Persistent network errors include safe host context and redact signed query tokens/JWTs
+    globalThis.fetch = async () => {
+      const err = new Error(
+        "Failed to connect to https://release-assets.githubusercontent.com/github-production-release-asset/1476/abc?sig=TOPSECRET&jwt=eyJhbGciOiJIUzI1NiJ9.payload.sig"
+      );
+      err.name = "IOException";
+      throw err;
+    };
+
+    const networkErr = await apkUpdater.checkForApkUpdate({ timeoutMs: 50 });
+    assert.equal(networkErr.status, "error");
+    assert.match(
+      networkErr.errorMessage ?? "",
+      /Unable to reach GitHub Releases/
+    );
+    assert.match(
+      networkErr.errorMessage ?? "",
+      /release-assets\.githubusercontent\.com\/\[redacted\]/
+    );
+    assert.doesNotMatch(networkErr.errorMessage ?? "", /TOPSECRET/);
+    assert.doesNotMatch(networkErr.errorMessage ?? "", /eyJhbGci/);
+    assert.doesNotMatch(networkErr.errorMessage ?? "", /1476\/abc/);
+  });
 });
