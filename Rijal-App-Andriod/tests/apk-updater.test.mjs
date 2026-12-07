@@ -217,15 +217,37 @@ describe("Android APK auto-updater (apk-updater.ts)", () => {
     assert.equal(expoGoCheck.status, "unsupported");
   });
 
-  it("opens GitHub APK URL in browser for installed versionCode 3 without local download or File.preview", async () => {
+  it("opens GitHub APK URL in browser for installed versionCode 3 without canOpenURL or local install", async () => {
     setInstalledMock({ nativeBuildVersion: "3" });
+    let canOpenUrlCalled = false;
+    globalThis.__TEST_MOCKS__.linking = {
+      canOpenURL: async () => {
+        canOpenUrlCalled = true;
+        return false;
+      },
+      openURL: async (url) => {
+        openedUrls.push(url);
+      },
+    };
     const manifest = makeValidManifest({ version: "1.0.1", versionCode: 4 });
 
     const outcome = await apkUpdater.downloadAndInstallApkUpdate(manifest);
     assert.equal(outcome.mode, "browser_handoff");
+    assert.equal(canOpenUrlCalled, false);
     assert.deepEqual(openedUrls, [manifest.apkUrl]);
     assert.equal(downloadCallCount, 0);
     assert.equal(previewCalls.length, 0);
+
+    // Rejects cleanly if Linking.openURL fails
+    globalThis.__TEST_MOCKS__.linking.openURL = async () => {
+      throw new Error("No browser activity");
+    };
+    await assert.rejects(
+      () => apkUpdater.downloadAndInstallApkUpdate(manifest),
+      (err) =>
+        err instanceof apkUpdater.ApkUpdaterError &&
+        err.code === "install_unavailable"
+    );
   });
 
   it("downloads, verifies size + SHA-256, and hands off via File.preview for versionCode >= 4", async () => {

@@ -1,4 +1,4 @@
-name: Android OTA Updates (EAS Update)
+name: Android Release Pipeline (OTA & Signed APK)
 
 on:
   pull_request:
@@ -18,20 +18,29 @@ on:
   workflow_dispatch:
     inputs:
       target_channel:
-        description: "Target EAS Update channel (production requires environment approval)"
+        description: "Target EAS channel (production requires environment approval)"
         required: true
         type: choice
         default: preview
         options:
           - preview
           - production
+      release_mode:
+        description: "Production release routing (auto detects native fingerprint changes)"
+        required: true
+        type: choice
+        default: auto
+        options:
+          - auto
+          - ota
+          - apk
       update_message:
-        description: "Optional human-readable release note for this OTA update"
+        description: "Optional human-readable release note for this OTA or APK release"
         required: false
         type: string
 
 concurrency:
-  group: android-ota-${{ github.ref }}-${{ github.event_name == 'push' && 'production' || github.event.inputs.target_channel || 'preview' }}
+  group: android-release-${{ github.ref }}-${{ github.event_name == 'push' && 'production' || github.event.inputs.target_channel || 'preview' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.target_channel == 'preview') }}
 
 permissions:
@@ -39,8 +48,16 @@ permissions:
 
 jobs:
   validate:
-    name: Validate Android TypeScript, Lint & Bundle
+    name: Validate Android TypeScript, Lint, Bundle & Routing
     runs-on: ubuntu-latest
+    outputs:
+      strategy: ${{ steps.routing.outputs.strategy }}
+      reason: ${{ steps.routing.outputs.reason }}
+      fingerprint: ${{ steps.routing.outputs.fingerprint }}
+      version: ${{ steps.routing.outputs.version }}
+      version_code: ${{ steps.routing.outputs.version_code }}
+      release_tag: ${{ steps.routing.outputs.release_tag }}
+      apk_filename: ${{ steps.routing.outputs.apk_filename }}
     defaults:
       run:
         working-directory: Rijal-App-Andriod
@@ -78,6 +95,9 @@ jobs:
       - name: Run Android ESLint
         run: npx eslint .
 
+      - name: Run Android unit tests
+        run: npm test
+
       - name: Run push notification reliability tests
         working-directory: .
         run: node --test tests/push-notifications.test.mjs
@@ -86,9 +106,29 @@ jobs:
         env:
           EXPO_NO_TELEMETRY: "1"
         run: |
-          npx expo config --type public > /dev/null
-          FINGERPRINT=$(node -e "const fp = require('@expo/fingerprint'); fp.createFingerprintAsync('.').then(r => console.log(r.hash))")
-          echo "Computed Android runtime fingerprint: $FINGERPRINT"
+          node -e "
+            const { execSync } = require('node:child_process');
+            const cfg = JSON.parse(execSync('npx expo config --type public --json', { encoding: 'utf8' }));
+            const perms = Array.isArray(cfg.android?.permissions) ? cfg.android.permissions : [];
+            if (!perms.includes('android.permission.REQUEST_INSTALL_PACKAGES') && !perms.includes('REQUEST_INSTALL_PACKAGES')) {
+              throw new Error('Missing REQUEST_INSTALL_PACKAGES permission in resolved Android Expo config.');
+            }
+          "
+          FINGERPRINT=$(node -e "import('./scripts/release-routing.mjs').then(m => m.resolveAndroidRuntimeFingerprint('.')).then(r => console.log(r.runtimeVersion)).catch(e => { console.error(e); process.exit(1); })")
+          echo "Resolved Android runtime fingerprint: $FINGERPRINT"
+
+      - name: Determine OTA vs APK release strategy
+        id: routing
+        if: >-
+          github.event_name != 'workflow_dispatch' ||
+          github.event.inputs.target_channel == 'production'
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          REQUESTED_MODE: ${{ github.event.inputs.release_mode || 'auto' }}
+        run: |
+          node scripts/release-routing.mjs \
+            --requested-mode "$REQUESTED_MODE" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Verify no local .env files exist and validate configured production API URL
         env:
@@ -172,10 +212,11 @@ jobs:
     name: Publish OTA Update to Production
     needs: validate
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.event.inputs.target_channel == 'production')
+      github.event.inputs.target_channel == 'production')) &&
+      needs.validate.outputs.strategy == 'ota'
     runs-on: ubuntu-latest
     environment: production
     defaults:
@@ -243,3 +284,219 @@ jobs:
             --platform android \
             --message "$MSG" \
             --non-interactive
+
+  publish-production-apk:
+    name: Build Signed Production APK & Publish GitHub Release
+    needs: validate
+    if: >-
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.inputs.target_channel == 'production')) &&
+      needs.validate.outputs.strategy == 'apk'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: Rijal-App-Andriod
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Rijal-App-Andriod/package-lock.json
+
+      - name: Restore google-services.json for production fingerprint parity
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f "./google-services.json" ]; then
+            if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > ./google-services.json
+            else
+              echo "::error::Missing google-services.json and ANDROID_GOOGLE_SERVICES_JSON secret."
+              exit 1
+            fi
+          fi
+
+      - name: Install Android dependencies from lockfile
+        run: npm ci
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Ensure no local .env files can leak into production APK build
+        run: node scripts/validate-production-api-url.mjs --ensure-no-local-env
+
+      - name: Validate EAS production EXPO_PUBLIC_API_BASE_URL (reject localhost/LAN/HTTP)
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          GH_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || '' }}
+        run: |
+          if [ -n "$GH_API_BASE_URL" ]; then
+            EXPO_PUBLIC_API_BASE_URL="$GH_API_BASE_URL" node scripts/validate-production-api-url.mjs --check-env
+          fi
+          npx --yes eas-cli env:exec production "node scripts/validate-production-api-url.mjs --check-env" --non-interactive
+
+      - name: Check release routing and partial-release recovery
+        id: recovery
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+          APK_FILENAME: ${{ needs.validate.outputs.apk_filename }}
+          REQUESTED_MODE: ${{ github.event.inputs.release_mode || 'auto' }}
+        run: |
+          if [ -z "$RELEASE_TAG" ] || [ -z "$APK_FILENAME" ]; then
+            echo "::error::Missing release_tag or apk_filename output from release routing."
+            exit 1
+          fi
+          node scripts/release-routing.mjs --requested-mode "$REQUESTED_MODE" > /dev/null
+
+          if gh release view "$RELEASE_TAG" --json targetCommitish,assets > /tmp/existing-release.json 2>/dev/null; then
+            echo "Found existing release $RELEASE_TAG; verifying consistency for partial-release recovery..."
+            node -e "
+              import('./scripts/apk-release-manifest.mjs').then(({ verifyExistingReleaseMetadata }) => {
+                const meta = JSON.parse(require('node:fs').readFileSync('/tmp/existing-release.json', 'utf8'));
+                verifyExistingReleaseMetadata(meta, {
+                  expectedCommitSha: process.env.GITHUB_SHA,
+                  expectedApkFilename: process.env.APK_FILENAME,
+                });
+              }).catch((err) => {
+                console.error('::error::' + (err instanceof Error ? err.message : String(err)));
+                process.exit(1);
+              });
+            "
+            gh release download "$RELEASE_TAG" \
+              --pattern "$APK_FILENAME" \
+              --pattern "$APK_FILENAME.sha256" \
+              --dir /tmp \
+              --clobber
+            node scripts/apk-release-manifest.mjs \
+              --verify-recovery \
+              --release-json /tmp/existing-release.json \
+              --expected-commit "$GITHUB_SHA" \
+              --apk "/tmp/$APK_FILENAME" \
+              --sha-file "/tmp/$APK_FILENAME.sha256"
+            echo "reuse_existing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "reuse_existing=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed Android production APK via EAS (preserve existing signing credentials)
+        if: steps.recovery.outputs.reuse_existing != 'true'
+        env:
+          EXPO_NO_TELEMETRY: "1"
+        run: |
+          npx --yes eas-cli build \
+            --platform android \
+            --profile production \
+            --non-interactive \
+            --wait \
+            --json > /tmp/eas-build.json
+
+      - name: Download signed APK from EAS artifact URL
+        if: steps.recovery.outputs.reuse_existing != 'true'
+        env:
+          APK_FILENAME: ${{ needs.validate.outputs.apk_filename }}
+        run: |
+          BUILD_URL=$(node scripts/apk-release-manifest.mjs --extract-eas-url /tmp/eas-build.json)
+          curl --fail --silent --show-error --location "$BUILD_URL" --output "/tmp/$APK_FILENAME"
+
+      - name: Verify APK checksum and build validated latest.json
+        env:
+          INPUT_UPDATE_MESSAGE: ${{ github.event.inputs.update_message }}
+          APP_VERSION: ${{ needs.validate.outputs.version }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          ANDROID_FINGERPRINT: ${{ needs.validate.outputs.fingerprint }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+          APK_FILENAME: ${{ needs.validate.outputs.apk_filename }}
+        run: |
+          if [ -n "$INPUT_UPDATE_MESSAGE" ]; then
+            printf '%s\n' "$INPUT_UPDATE_MESSAGE" > /tmp/release-notes.txt
+          else
+            COMMIT_SUBJECT=$(git log -1 --pretty=%s)
+            printf '%s (%s)\n' "$COMMIT_SUBJECT" "${GITHUB_SHA::7}" > /tmp/release-notes.txt
+          fi
+
+          node scripts/apk-release-manifest.mjs \
+            --build-manifest \
+            --apk "/tmp/$APK_FILENAME" \
+            --version "$APP_VERSION" \
+            --version-code "$VERSION_CODE" \
+            --fingerprint "$ANDROID_FINGERPRINT" \
+            --release-tag "$RELEASE_TAG" \
+            --apk-filename "$APK_FILENAME" \
+            --release-notes-file /tmp/release-notes.txt \
+            --out /tmp/latest.json
+
+          SHA256_VAL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/latest.json','utf8')).sha256)")
+          printf '%s  %s\n' "$SHA256_VAL" "$APK_FILENAME" > "/tmp/$APK_FILENAME.sha256"
+
+      - name: Publish immutable versioned GitHub Release
+        if: steps.recovery.outputs.reuse_existing != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_VERSION: ${{ needs.validate.outputs.version }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+          APK_FILENAME: ${{ needs.validate.outputs.apk_filename }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "/tmp/$APK_FILENAME" \
+            "/tmp/$APK_FILENAME.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "Android v$APP_VERSION (Build $VERSION_CODE)" \
+            --notes-file /tmp/release-notes.txt
+
+      - name: Verify APK download URL and publish android-latest manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK_URL=$(node -e "console.log(JSON.parse(require('fs').readFileSync('/tmp/latest.json','utf8')).apkUrl)")
+          curl --fail --silent --show-error --location --range 0-3 "$APK_URL" -o /tmp/apk-probe.bin
+          rm -f /tmp/apk-probe.bin
+
+          if gh release view android-latest > /dev/null 2>&1; then
+            gh release upload android-latest /tmp/latest.json --clobber
+          else
+            gh release create android-latest \
+              /tmp/latest.json \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "Latest Android Update Manifest" \
+              --notes "Stable manifest pointer for Rijal al-Fajr Android in-app updates."
+          fi
+
+          MANIFEST_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/android-latest/latest.json"
+          VERIFIED=0
+          for attempt in 1 2 3; do
+            curl --fail --silent --show-error --location \
+              -H "Cache-Control: no-cache" \
+              "$MANIFEST_URL" \
+              -o /tmp/published-latest.json
+            if node scripts/apk-release-manifest.mjs \
+              --verify-published \
+              --published /tmp/published-latest.json \
+              --expected /tmp/latest.json; then
+              VERIFIED=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 5
+            fi
+          done
+          if [ "$VERIFIED" -ne 1 ]; then
+            echo "::error::Published android-latest/latest.json did not match the released APK manifest."
+            exit 1
+          fi

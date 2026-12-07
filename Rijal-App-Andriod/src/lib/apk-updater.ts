@@ -537,16 +537,17 @@ export async function downloadAndInstallApkUpdate(
 
   // VersionCode <= 3 binaries do not contain REQUEST_INSTALL_PACKAGES;
   // hand off to Android browser so Android downloads & installs the transitional APK.
+  // URL is already strictly allowlisted via parseAndValidateApkManifest().
   if (strategy === "browser_handoff") {
-    const canOpen = await Linking.canOpenURL(manifest.apkUrl);
-    if (!canOpen) {
+    try {
+      await Linking.openURL(manifest.apkUrl);
+      return { mode: "browser_handoff" };
+    } catch {
       throw new ApkUpdaterError(
         "install_unavailable",
         "Unable to open the download link in your browser."
       );
     }
-    await Linking.openURL(manifest.apkUrl);
-    return { mode: "browser_handoff" };
   }
 
   if (isDownloadRunning) {

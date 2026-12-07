@@ -3,7 +3,7 @@
     "name": "Rijāl al-Fajr Kashmir",
     "slug": "rijal-al-fajr-kashmir",
     "scheme": "rijalalfajr",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -21,9 +21,10 @@
     },
     "android": {
       "package": "org.rijalalfajr.kashmir",
-      "versionCode": 3,
+      "versionCode": 4,
       "permissions": [
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "REQUEST_INSTALL_PACKAGES"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#0B1426",
