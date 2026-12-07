@@ -2,14 +2,16 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Tabs } from "expo-router";
 import { FloatingTabBar } from "@/components/ui/FloatingTabBar";
+import { TabBlurTargetProvider } from "@/components/ui/GlassChrome";
 import { useTheme } from "@/providers/ThemeProvider";
 
 export default function TabsLayout() {
   const { colors } = useTheme();
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <Tabs
+    <TabBlurTargetProvider>
+      <View style={[styles.root, { backgroundColor: colors.background }]}>
+        <Tabs
         tabBar={(props) => <FloatingTabBar {...props} />}
         screenOptions={{
           headerShown: false,
@@ -52,7 +54,8 @@ export default function TabsLayout() {
           }}
         />
       </Tabs>
-    </View>
+      </View>
+    </TabBlurTargetProvider>
   );
 }
 

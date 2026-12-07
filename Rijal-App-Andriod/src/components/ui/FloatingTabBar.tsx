@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import {
   Animated,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -24,8 +25,8 @@ import {
   User,
 } from "lucide-react-native";
 import {
-  BarButtonGlassContainer,
   BarButtonGlassLayer,
+  useActiveTabBlurTarget,
 } from "@/components/ui/GlassChrome";
 import { useUnreadNotificationCount } from "@/hooks/useSupabaseQueries";
 import { useTheme } from "@/providers/ThemeProvider";
@@ -133,16 +134,16 @@ function NavPuckButton({
             <Svg width="100%" height="100%" viewBox="0 0 48 48">
               <Defs>
                 <LinearGradient id={puckGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <Stop
-                    offset="0%"
-                    stopColor={colors.glassActivePill}
-                    stopOpacity={0.98}
-                  />
-                  <Stop
-                    offset="100%"
-                    stopColor={colors.glassActivePillEnd}
-                    stopOpacity={1}
-                  />
+              <Stop
+                offset="0%"
+                stopColor={colors.glassActivePill}
+                stopOpacity={0.82}
+              />
+              <Stop
+                offset="100%"
+                stopColor={colors.glassActivePillEnd}
+                stopOpacity={0.86}
+              />
                 </LinearGradient>
                 <RadialGradient id={puckGlowId} cx="30%" cy="25%" r="55%">
                   <Stop
@@ -157,10 +158,10 @@ function NavPuckButton({
               <Circle cx="24" cy="24" r="24" fill={`url(#${puckGlowId})`} />
             </Svg>
             <BarButtonGlassLayer
-              interactive
-              glassStyle="clear"
-              tintColor={colors.glassActivePill}
-              sheenOpacity={isDark ? 0.14 : 0.28}
+              tone="primary"
+              borderRadius={24}
+              specularStrength="strong"
+              sheenOpacity={isDark ? 0.28 : 0.38}
             />
           </View>
         ) : isCreate ? (
@@ -168,16 +169,20 @@ function NavPuckButton({
             style={[
               styles.createIdleBg,
               {
-                backgroundColor: colors.tabBarCreateBg,
-                borderColor: colors.tabBarCreateBorder,
+                backgroundColor: isDark
+                  ? "rgba(61, 245, 166, 0.22)"
+                  : "rgba(214, 247, 232, 0.54)",
+                borderColor: isDark
+                  ? "rgba(61, 245, 166, 0.44)"
+                  : "rgba(255, 255, 255, 0.85)",
               },
             ]}
           >
             <BarButtonGlassLayer
-              interactive
-              glassStyle="clear"
-              tintColor={colors.tabBarCreateBg}
-              sheenOpacity={isDark ? 0.16 : 0.34}
+              tone="mint"
+              borderRadius={24}
+              specularStrength="strong"
+              sheenOpacity={isDark ? 0.24 : 0.45}
             />
           </View>
         ) : null}
@@ -214,9 +219,22 @@ export function FloatingTabBar({
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { data: unreadCount = 0 } = useUnreadNotificationCount();
+  const activeBlurTarget = useActiveTabBlurTarget();
 
   const pillWidth = Math.min(width - SPACING.lg * 2, 372);
   const bottomOffset = Math.max(insets.bottom, SPACING.md) + 4;
+
+  const pillSurfaceColor = reducedTransparency
+    ? colors.surfaceElevated
+    : isDark
+    ? "rgba(15, 26, 44, 0.34)"
+    : "rgba(255, 255, 255, 0.30)";
+
+  const pillBorderColor = reducedTransparency
+    ? colors.tabBarBorder
+    : isDark
+    ? "rgba(238, 242, 246, 0.26)"
+    : "rgba(255, 255, 255, 0.82)";
 
   return (
     <View
@@ -226,27 +244,28 @@ export function FloatingTabBar({
       <View
         style={[
           styles.pillOuter,
-          ELEVATION.floating,
+          Platform.OS === "ios" ? ELEVATION.floating : null,
           {
             width: pillWidth,
             shadowColor: colors.shadowColor,
-            borderColor: colors.tabBarBorder,
-            backgroundColor: reducedTransparency
-              ? colors.surfaceElevated
-              : colors.tabBarBg,
+            borderColor: pillBorderColor,
+            backgroundColor: pillSurfaceColor,
           },
         ]}
       >
         <View style={styles.pillClip}>
           <BarButtonGlassLayer
-            glassStyle="regular"
-            tintColor={colors.tabBarBg}
-            intensity={isDark ? 38 : 58}
-            sheenOpacity={isDark ? 0.45 : 0.65}
+            tone="frost"
+            blurTarget={activeBlurTarget?.ref}
+            blurTargetKey={activeBlurTarget?.key}
+            borderRadius={RADII.pill}
+            intensity={isDark ? 48 : 68}
+            specularStrength="strong"
+            sheenOpacity={isDark ? 0.24 : 0.44}
           />
         </View>
 
-        <BarButtonGlassContainer spacing={6} style={styles.rowInner}>
+        <View style={styles.rowInner}>
           {state.routes.map((route, index) => {
             const name = route.name as TabRouteName;
             const meta = ICON_MAP[name];
@@ -290,7 +309,7 @@ export function FloatingTabBar({
               />
             );
           })}
-        </BarButtonGlassContainer>
+        </View>
       </View>
     </View>
   );

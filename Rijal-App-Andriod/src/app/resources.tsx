@@ -11,6 +11,7 @@ import {
 } from "lucide-react-native";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ScreenWrapper } from "@/components/ui/ScreenWrapper";
@@ -125,11 +126,16 @@ export default function ResourcesScreen() {
               style={[
                 styles.chip,
                 {
-                  backgroundColor: active ? colors.primary : colors.surfaceLow,
-                  borderColor: active ? colors.primary : colors.border,
+                  backgroundColor: active ? colors.primary : colors.glassBg,
+                  borderColor: active ? colors.primary : colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer
+                tone={active ? "primary" : "frost"}
+                borderRadius={RADII.pill}
+                specularStrength={active ? "strong" : "subtle"}
+              />
               <Text
                 style={[
                   styles.chipText,
@@ -398,6 +404,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.sm,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
   },
   chipText: {
     fontSize: 12.5,

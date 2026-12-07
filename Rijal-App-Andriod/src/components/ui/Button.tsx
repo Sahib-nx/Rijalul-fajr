@@ -8,7 +8,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
+import {
+  BarButtonGlassLayer,
+  type GlassSurfaceTone,
+} from "@/components/ui/GlassChrome";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
 
@@ -52,43 +55,67 @@ export function Button({
     switch (variant) {
       case "primary":
         return {
-          bg: colors.primary,
+          bg: reducedTransparency
+            ? colors.primary
+            : isDark
+            ? "rgba(61, 245, 166, 0.78)"
+            : "rgba(14, 59, 46, 0.78)",
           pressedBg: colors.primaryPressed,
           fg: colors.textInverse,
-          border: reducedTransparency ? "transparent" : colors.glassBorder,
-          glassStyle: "regular" as const,
-          tintColor: colors.primary,
-          sheenOpacity: isDark ? 0.16 : 0.24,
+          border: reducedTransparency
+            ? "transparent"
+            : isDark
+            ? "rgba(214, 247, 232, 0.58)"
+            : "rgba(214, 247, 232, 0.46)",
+          tone: "primary" as GlassSurfaceTone,
+          sheenOpacity: isDark ? 0.36 : 0.34,
         };
       case "secondary":
         return {
-          bg: reducedTransparency ? colors.accentSoft : colors.glassBgElevated,
+          bg: reducedTransparency
+            ? colors.accentSoft
+            : isDark
+            ? "rgba(20, 51, 60, 0.56)"
+            : "rgba(214, 247, 232, 0.48)",
           pressedBg: colors.surfaceMuted,
           fg: colors.primary,
-          border: colors.borderStrong,
-          glassStyle: "regular" as const,
-          tintColor: colors.accentSoft,
-          sheenOpacity: isDark ? 0.2 : 0.42,
+          border: reducedTransparency
+            ? colors.borderStrong
+            : isDark
+            ? "rgba(61, 245, 166, 0.38)"
+            : "rgba(255, 255, 255, 0.85)",
+          tone: "mint" as GlassSurfaceTone,
+          sheenOpacity: isDark ? 0.24 : 0.5,
         };
       case "outline":
         return {
-          bg: reducedTransparency ? "transparent" : colors.glassBg,
+          bg: reducedTransparency
+            ? "transparent"
+            : isDark
+            ? "rgba(255, 255, 255, 0.10)"
+            : "rgba(255, 255, 255, 0.38)",
           pressedBg: colors.surfaceMuted,
           fg: colors.textPrimary,
-          border: colors.borderStrong,
-          glassStyle: "clear" as const,
-          tintColor: colors.glassBg,
-          sheenOpacity: isDark ? 0.16 : 0.34,
+          border: reducedTransparency
+            ? colors.borderStrong
+            : isDark
+            ? "rgba(238, 242, 246, 0.28)"
+            : "rgba(255, 255, 255, 0.86)",
+          tone: "clear" as GlassSurfaceTone,
+          sheenOpacity: isDark ? 0.22 : 0.48,
         };
       case "danger":
         return {
-          bg: colors.dangerSoft,
+          bg: reducedTransparency
+            ? colors.dangerSoft
+            : isDark
+            ? "rgba(244, 140, 132, 0.22)"
+            : "rgba(255, 218, 214, 0.60)",
           pressedBg: colors.dangerSoft,
           fg: colors.danger,
           border: colors.danger,
-          glassStyle: "regular" as const,
-          tintColor: colors.dangerSoft,
-          sheenOpacity: isDark ? 0.16 : 0.28,
+          tone: "danger" as GlassSurfaceTone,
+          sheenOpacity: isDark ? 0.22 : 0.36,
         };
       case "ghost":
       default:
@@ -97,8 +124,7 @@ export function Button({
           pressedBg: colors.surfaceMuted,
           fg: colors.textSecondary,
           border: "transparent",
-          glassStyle: "clear" as const,
-          tintColor: undefined,
+          tone: "clear" as GlassSurfaceTone,
           sheenOpacity: 0,
         };
     }
@@ -132,11 +158,11 @@ export function Button({
     >
       {hasGlassChrome ? (
         <BarButtonGlassLayer
-          interactive
-          glassStyle={visual.glassStyle}
-          tintColor={visual.tintColor}
+          tone={visual.tone}
+          borderRadius={RADII.pill}
+          specularStrength="strong"
           sheenOpacity={visual.sheenOpacity}
-          intensity={isDark ? 24 : 36}
+          intensity={isDark ? 30 : 42}
         />
       ) : null}
       {loading ? (

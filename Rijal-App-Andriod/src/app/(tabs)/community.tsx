@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Images, Plus, Search, X } from "lucide-react-native";
 import { PostCard } from "@/components/community/PostCard";
+import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PickerField } from "@/components/ui/PickerField";
@@ -113,10 +114,11 @@ export default function CommunityScreen() {
                 styles.iconOrb,
                 {
                   backgroundColor: colors.glassBgElevated,
-                  borderColor: colors.border,
+                  borderColor: colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer tone="frost" borderRadius={19} specularStrength="strong" />
               {searchOpen ? (
                 <X size={17} color={colors.primary} />
               ) : (
@@ -134,6 +136,7 @@ export default function CommunityScreen() {
                 },
               ]}
             >
+              <BarButtonGlassLayer tone="mint" borderRadius={RADII.pill} specularStrength="medium" />
               <Images size={14} color={colors.primary} />
               <Text
                 style={[
@@ -152,10 +155,11 @@ export default function CommunityScreen() {
                 styles.iconOrb,
                 {
                   backgroundColor: colors.primary,
-                  borderColor: colors.primary,
+                  borderColor: colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer tone="primary" borderRadius={19} specularStrength="strong" />
               <Plus size={18} color={colors.textInverse} />
             </Pressable>
           </View>
@@ -192,11 +196,16 @@ export default function CommunityScreen() {
               style={[
                 styles.tabChip,
                 {
-                  backgroundColor: active ? colors.primary : colors.surfaceLow,
-                  borderColor: active ? colors.primary : colors.border,
+                  backgroundColor: active ? colors.primary : colors.glassBg,
+                  borderColor: active ? colors.primary : colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer
+                tone={active ? "primary" : "frost"}
+                borderRadius={RADII.pill}
+                specularStrength={active ? "strong" : "medium"}
+              />
               <Text
                 style={[
                   styles.chipLabel,
@@ -238,12 +247,17 @@ export default function CommunityScreen() {
             styles.catChip,
             {
               backgroundColor:
-                category === "" ? colors.accentSoft : colors.surfaceLow,
+                category === "" ? colors.accentSoft : colors.glassBg,
               borderColor:
-                category === "" ? colors.primary : colors.border,
+                category === "" ? colors.primary : colors.glassBorder,
             },
           ]}
         >
+          <BarButtonGlassLayer
+            tone={category === "" ? "mint" : "clear"}
+            borderRadius={RADII.pill}
+            specularStrength="subtle"
+          />
           <Text
             style={[
               styles.catText,
@@ -267,11 +281,16 @@ export default function CommunityScreen() {
                 {
                   backgroundColor: active
                     ? colors.accentSoft
-                    : colors.surfaceLow,
-                  borderColor: active ? colors.primary : colors.border,
+                    : colors.glassBg,
+                  borderColor: active ? colors.primary : colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer
+                tone={active ? "mint" : "clear"}
+                borderRadius={RADII.pill}
+                specularStrength="subtle"
+              />
               <Text
                 style={[
                   styles.catText,
@@ -397,6 +416,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
   galleryPill: {
     flexDirection: "row",
@@ -406,6 +426,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.sm,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
   },
   galleryText: {
     fontSize: 12.5,
@@ -425,6 +446,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.sm + 1,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
   },
   chipLabel: {
     fontSize: 13.5,
@@ -441,6 +463,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs + 3,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
   },
   catText: {
     fontSize: 12,

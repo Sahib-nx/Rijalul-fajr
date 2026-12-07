@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/Badge";
 import { BrandEmblem } from "@/components/ui/BrandEmblem";
 import { Button } from "@/components/ui/Button";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
 import { Input } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ScreenWrapper } from "@/components/ui/ScreenWrapper";
@@ -274,10 +275,15 @@ export default function MasjidsDirectoryScreen() {
                 backgroundColor: filterDrawerOpen
                   ? colors.primary
                   : colors.glassBgElevated,
-                borderColor: filterDrawerOpen ? colors.primary : colors.border,
+                borderColor: filterDrawerOpen ? colors.primary : colors.glassBorder,
               },
             ]}
           >
+            <BarButtonGlassLayer
+              tone={filterDrawerOpen ? "primary" : "frost"}
+              borderRadius={20}
+              specularStrength="strong"
+            />
             <SlidersHorizontal
               size={18}
               color={filterDrawerOpen ? colors.textInverse : colors.primary}
@@ -326,12 +332,17 @@ export default function MasjidsDirectoryScreen() {
             styles.chip,
             {
               backgroundColor:
-                district === "all" ? colors.primary : colors.surfaceLow,
+                district === "all" ? colors.primary : colors.glassBg,
               borderColor:
-                district === "all" ? colors.primary : colors.border,
+                district === "all" ? colors.primary : colors.glassBorder,
             },
           ]}
         >
+          <BarButtonGlassLayer
+            tone={district === "all" ? "primary" : "frost"}
+            borderRadius={RADII.pill}
+            specularStrength={district === "all" ? "strong" : "subtle"}
+          />
           <Text
             style={[
               styles.chipText,
@@ -354,11 +365,16 @@ export default function MasjidsDirectoryScreen() {
               style={[
                 styles.chip,
                 {
-                  backgroundColor: active ? colors.primary : colors.surfaceLow,
-                  borderColor: active ? colors.primary : colors.border,
+                  backgroundColor: active ? colors.primary : colors.glassBg,
+                  borderColor: active ? colors.primary : colors.glassBorder,
                 },
               ]}
             >
+              <BarButtonGlassLayer
+                tone={active ? "primary" : "frost"}
+                borderRadius={RADII.pill}
+                specularStrength={active ? "strong" : "subtle"}
+              />
               <Text
                 style={[
                   styles.chipText,
@@ -444,6 +460,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
   topActionRow: {
     flexDirection: "row",
@@ -463,6 +480,7 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.sm,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
   },
   chipText: {
     fontSize: 12.5,

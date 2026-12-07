@@ -23,7 +23,7 @@ export function PageHeader({
   rightSlot,
   eyebrowTone = "muted",
 }: PageHeaderProps) {
-  const { colors } = useTheme();
+  const { colors, isDark, reducedTransparency } = useTheme();
   const router = useRouter();
 
   const eyebrowColor =
@@ -40,17 +40,25 @@ export function PageHeader({
           onPress={() => router.back()}
           accessibilityRole="button"
           accessibilityLabel="Go back"
-            style={({ pressed }) => [
+          style={({ pressed }) => [
             styles.backBtn,
             {
-              backgroundColor: colors.glassBgElevated,
-              borderColor: colors.border,
+              backgroundColor: reducedTransparency
+                ? colors.glassBgElevated
+                : isDark
+                ? "rgba(255, 255, 255, 0.10)"
+                : "rgba(255, 255, 255, 0.44)",
+              borderColor: reducedTransparency
+                ? colors.border
+                : isDark
+                ? "rgba(238, 242, 246, 0.28)"
+                : "rgba(255, 255, 255, 0.85)",
               shadowColor: colors.shadowColor,
               opacity: pressed ? 0.75 : 1,
             },
           ]}
         >
-          <BarButtonGlassLayer interactive glassStyle="regular" />
+          <BarButtonGlassLayer tone="frost" borderRadius={20} specularStrength="strong" />
           <ArrowLeft size={19} color={colors.heading} />
         </Pressable>
       ) : null}

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, type ComponentRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,8 +10,10 @@ import {
   type ViewStyle,
   useWindowDimensions,
 } from "react-native";
+import { useIsFocused } from "expo-router";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AmbientBackground } from "@/components/ui/AmbientBackground";
+import { BlurTargetView, useTabBlurBinder } from "@/components/ui/GlassChrome";
 import { useTheme } from "@/providers/ThemeProvider";
 import { SPACING } from "@/theme/tokens";
 
@@ -29,6 +31,29 @@ interface ScreenWrapperProps {
   maxWidth?: number;
 }
 
+function FocusedTabBlurBinder({
+  activate,
+  deactivate,
+}: {
+  activate: () => void;
+  deactivate: () => void;
+}) {
+  const isFocused = useIsFocused();
+
+  useEffect(() => {
+    if (!isFocused) {
+      deactivate();
+      return;
+    }
+    activate();
+    return () => {
+      deactivate();
+    };
+  }, [isFocused, activate, deactivate]);
+
+  return null;
+}
+
 export function ScreenWrapper({
   children,
   scroll = true,
@@ -43,6 +68,8 @@ export function ScreenWrapper({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
+  const { hasTabContext, activate, deactivate } = useTabBlurBinder(blurTargetRef);
 
   const horizontalPad = width >= 680 ? SPACING.xxl : SPACING.lg;
   const bottomPad = withTabClearance
@@ -89,8 +116,8 @@ export function ScreenWrapper({
     <View style={styles.flex}>{innerContent}</View>
   );
 
-  return (
-    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+  const screenInner = (
+    <>
       {showAmbient ? <AmbientBackground /> : null}
       <SafeAreaView edges={["top", "left", "right"]} style={styles.flex}>
         {keyboardAvoiding ? (
@@ -104,6 +131,26 @@ export function ScreenWrapper({
           body
         )}
       </SafeAreaView>
+    </>
+  );
+
+  if (hasTabContext) {
+    return (
+      <>
+        <FocusedTabBlurBinder activate={activate} deactivate={deactivate} />
+        <BlurTargetView
+          ref={blurTargetRef}
+          style={[styles.safe, { backgroundColor: colors.background }]}
+        >
+          {screenInner}
+        </BlurTargetView>
+      </>
+    );
+  }
+
+  return (
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
+      {screenInner}
     </View>
   );
 }
