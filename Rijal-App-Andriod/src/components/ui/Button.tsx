@@ -8,6 +8,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
 
@@ -40,11 +41,12 @@ export function Button({
   style,
   accessibilityLabel,
 }: ButtonProps) {
-  const { colors, osReduceMotion } = useTheme();
+  const { colors, isDark, osReduceMotion, reducedTransparency } = useTheme();
   const isDisabled = disabled || loading;
 
   const height = size === "sm" ? 40 : size === "lg" ? 52 : 46;
   const fontSize = size === "sm" ? 13 : 15;
+  const hasGlassChrome = variant !== "ghost" && !reducedTransparency;
 
   const visual = (() => {
     switch (variant) {
@@ -53,21 +55,30 @@ export function Button({
           bg: colors.primary,
           pressedBg: colors.primaryPressed,
           fg: colors.textInverse,
-          border: "transparent",
+          border: reducedTransparency ? "transparent" : colors.glassBorder,
+          glassStyle: "regular" as const,
+          tintColor: colors.primary,
+          sheenOpacity: isDark ? 0.16 : 0.24,
         };
       case "secondary":
         return {
-          bg: colors.accentSoft,
+          bg: reducedTransparency ? colors.accentSoft : colors.glassBgElevated,
           pressedBg: colors.surfaceMuted,
           fg: colors.primary,
           border: colors.borderStrong,
+          glassStyle: "regular" as const,
+          tintColor: colors.accentSoft,
+          sheenOpacity: isDark ? 0.2 : 0.42,
         };
       case "outline":
         return {
-          bg: "transparent",
+          bg: reducedTransparency ? "transparent" : colors.glassBg,
           pressedBg: colors.surfaceMuted,
           fg: colors.textPrimary,
           border: colors.borderStrong,
+          glassStyle: "clear" as const,
+          tintColor: colors.glassBg,
+          sheenOpacity: isDark ? 0.16 : 0.34,
         };
       case "danger":
         return {
@@ -75,6 +86,9 @@ export function Button({
           pressedBg: colors.dangerSoft,
           fg: colors.danger,
           border: colors.danger,
+          glassStyle: "regular" as const,
+          tintColor: colors.dangerSoft,
+          sheenOpacity: isDark ? 0.16 : 0.28,
         };
       case "ghost":
       default:
@@ -83,6 +97,9 @@ export function Button({
           pressedBg: colors.surfaceMuted,
           fg: colors.textSecondary,
           border: "transparent",
+          glassStyle: "clear" as const,
+          tintColor: undefined,
+          sheenOpacity: 0,
         };
     }
   })();
@@ -113,6 +130,15 @@ export function Button({
         style,
       ]}
     >
+      {hasGlassChrome ? (
+        <BarButtonGlassLayer
+          interactive
+          glassStyle={visual.glassStyle}
+          tintColor={visual.tintColor}
+          sheenOpacity={visual.sheenOpacity}
+          intensity={isDark ? 24 : 36}
+        />
+      ) : null}
       {loading ? (
         <View style={styles.inner}>
           <ActivityIndicator size="small" color={visual.fg} />
@@ -163,6 +189,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     justifyContent: "center",
     alignItems: "center",
+    overflow: "hidden",
   },
   inner: {
     flexDirection: "row",

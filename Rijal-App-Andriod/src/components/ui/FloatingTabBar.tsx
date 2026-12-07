@@ -1,13 +1,11 @@
 import React, { useEffect, useId, useState } from "react";
 import {
   Animated,
-  Platform,
   Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
 } from "react-native";
-import { BlurView } from "expo-blur";
 import type { Tabs } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, {
@@ -15,7 +13,6 @@ import Svg, {
   Defs,
   LinearGradient,
   RadialGradient,
-  Rect,
   Stop,
 } from "react-native-svg";
 import {
@@ -26,6 +23,10 @@ import {
   ShieldCheck,
   User,
 } from "lucide-react-native";
+import {
+  BarButtonGlassContainer,
+  BarButtonGlassLayer,
+} from "@/components/ui/GlassChrome";
 import { useUnreadNotificationCount } from "@/hooks/useSupabaseQueries";
 import { useTheme } from "@/providers/ThemeProvider";
 import { ELEVATION, RADII, SPACING } from "@/theme/tokens";
@@ -155,6 +156,12 @@ function NavPuckButton({
               <Circle cx="24" cy="24" r="24" fill={`url(#${puckGradId})`} />
               <Circle cx="24" cy="24" r="24" fill={`url(#${puckGlowId})`} />
             </Svg>
+            <BarButtonGlassLayer
+              interactive
+              glassStyle="clear"
+              tintColor={colors.glassActivePill}
+              sheenOpacity={isDark ? 0.14 : 0.28}
+            />
           </View>
         ) : isCreate ? (
           <View
@@ -165,7 +172,14 @@ function NavPuckButton({
                 borderColor: colors.tabBarCreateBorder,
               },
             ]}
-          />
+          >
+            <BarButtonGlassLayer
+              interactive
+              glassStyle="clear"
+              tintColor={colors.tabBarCreateBg}
+              sheenOpacity={isDark ? 0.16 : 0.34}
+            />
+          </View>
         ) : null}
 
         <Icon
@@ -197,16 +211,12 @@ export function FloatingTabBar({
   navigateToTab,
 }: TabBarProps) {
   const { colors, isDark, reducedTransparency } = useTheme();
-  const uid = useId().replace(/:/g, "_");
-  const navGlassId = `navGlass_${uid}`;
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { data: unreadCount = 0 } = useUnreadNotificationCount();
 
   const pillWidth = Math.min(width - SPACING.lg * 2, 372);
   const bottomOffset = Math.max(insets.bottom, SPACING.md) + 4;
-
-  const canLiveBlur = !reducedTransparency && Platform.OS === "ios";
 
   return (
     <View
@@ -228,43 +238,15 @@ export function FloatingTabBar({
         ]}
       >
         <View style={styles.pillClip}>
-          {canLiveBlur ? (
-            <BlurView
-              intensity={isDark ? 38 : 58}
-              tint={isDark ? "dark" : "light"}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
-
-          {!reducedTransparency ? (
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Svg width="100%" height="100%" preserveAspectRatio="none">
-                <Defs>
-                  <LinearGradient id={navGlassId} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <Stop
-                      offset="0%"
-                      stopColor={colors.glassTintStart}
-                      stopOpacity={isDark ? 0.54 : 0.7}
-                    />
-                    <Stop
-                      offset="55%"
-                      stopColor={colors.glassTintMid}
-                      stopOpacity={isDark ? 0.36 : 0.45}
-                    />
-                    <Stop
-                      offset="100%"
-                      stopColor={colors.glassTintEnd}
-                      stopOpacity={isDark ? 0.62 : 0.5}
-                    />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height="100%" fill={`url(#${navGlassId})`} />
-              </Svg>
-            </View>
-          ) : null}
+          <BarButtonGlassLayer
+            glassStyle="regular"
+            tintColor={colors.tabBarBg}
+            intensity={isDark ? 38 : 58}
+            sheenOpacity={isDark ? 0.45 : 0.65}
+          />
         </View>
 
-        <View style={styles.rowInner}>
+        <BarButtonGlassContainer spacing={6} style={styles.rowInner}>
           {state.routes.map((route, index) => {
             const name = route.name as TabRouteName;
             const meta = ICON_MAP[name];
@@ -308,7 +290,7 @@ export function FloatingTabBar({
               />
             );
           })}
-        </View>
+        </BarButtonGlassContainer>
       </View>
     </View>
   );
@@ -379,6 +361,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     borderRadius: 24,
     borderWidth: 1,
+    overflow: "hidden",
   },
   unreadDot: {
     position: "absolute",

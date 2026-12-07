@@ -2,6 +2,7 @@ import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { ArrowLeft } from "lucide-react-native";
+import { BarButtonGlassLayer } from "@/components/ui/GlassChrome";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, SPACING } from "@/theme/tokens";
 
@@ -49,6 +50,7 @@ export function PageHeader({
             },
           ]}
         >
+          <BarButtonGlassLayer interactive glassStyle="regular" />
           <ArrowLeft size={19} color={colors.heading} />
         </Pressable>
       ) : null}
@@ -104,6 +106,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
     elevation: 2,
     shadowOpacity: 0.08,
     shadowRadius: 8,
