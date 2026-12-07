@@ -5,6 +5,7 @@ import { getAdminEventsAndRegistrations } from "@/lib/data/admin";
 import { upsertEventAdminService } from "@/lib/admin/curated-admin-services";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(request: Request) {
   try {

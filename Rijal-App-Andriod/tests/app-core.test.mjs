@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, it } from "node:test";
 
 // Ensure test env variables exist before modules evaluate
@@ -10,9 +13,11 @@ process.env.EXPO_PUBLIC_API_BASE_URL = "https://rijalalfajr.example.com";
 const envMod = await import("@/lib/env");
 const mediaMod = await import("@/lib/media-processor");
 const apiMod = await import("@/lib/api-client");
+const createFlowMod = await import("@/lib/create-post-flow");
 const formatMod = await import("@/lib/format");
 const salahMod = await import("@/lib/salah");
 const validationMod = await import("@/lib/validations");
+const prodUrlScript = await import("../scripts/validate-production-api-url.mjs");
 
 const virtualFiles = new Map();
 
@@ -190,17 +195,54 @@ describe("Image compression, format support & base64 encoding (media-processor.t
 });
 
 describe("API Client reliability, uploads & error handling (api-client.ts)", () => {
-  it("constructs multipart/form-data upload payloads on Android instead of JSON base64", async () => {
+  it("uploads member pending post images directly to Supabase via signed URLs (sign -> storage PUT -> confirm) and keeps FormData helper intact", async () => {
+    const mainUri = "file:///main.webp";
+    const thumbUri = "file:///thumb.webp";
+    const mainData = Buffer.from("WEBP_MAIN_TEST_DATA", "utf8");
+    const thumbData = Buffer.from("WEBP_THUMB_TEST", "utf8");
+    virtualFiles.set(mainUri, mainData);
+    virtualFiles.set(thumbUri, thumbData);
+
+    const mainSha = crypto.createHash("sha256").update(mainData).digest("hex");
+    const thumbSha = crypto.createHash("sha256").update(thumbData).digest("hex");
+
     const requests = [];
+    const storageUploads = [];
     const originalFetch = globalThis.fetch;
+
+    globalThis.__TEST_MOCKS__.supabase.storage = {
+      from: (bucket) => ({
+        uploadToSignedUrl: async (path, token, buf, opts) => {
+          storageUploads.push({ bucket, path, token, byteLength: buf.byteLength, opts });
+          return { data: { path }, error: null };
+        },
+      }),
+    };
+
     globalThis.fetch = async (url, init) => {
-      requests.push({ url, init });
+      const payload = JSON.parse(init.body);
+      requests.push({ url: String(url), payload, headers: init.headers });
+      if (payload.action === "sign") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            storagePath: "u1/p1/asset.webp",
+            thumbnailPath: "u1/p1/asset_thumb.webp",
+            mainSignedUrl: "https://storage.example/main",
+            mainToken: "tok-main",
+            thumbSignedUrl: "https://storage.example/thumb",
+            thumbToken: "tok-thumb",
+            usageWarning: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
       return new Response(
         JSON.stringify({
           ok: true,
-          path: "pending/p1/0.webp",
-          fileSizeBytes: 204800,
-          sha256Hash: "abc123",
+          path: "u1/p1/asset.webp",
+          fileSizeBytes: mainData.byteLength,
+          sha256Hash: mainSha,
           usageWarning: null,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }
@@ -213,21 +255,64 @@ describe("API Client reliability, uploads & error handling (api-client.ts)", () 
         displayOrder: 0,
         width: 1600,
         height: 1200,
-        sha256: "a".repeat(64),
-        thumbSha256: "b".repeat(64),
-        mainUri: "file:///main.webp",
-        thumbUri: "file:///thumb.webp",
+        sha256: mainSha,
+        thumbSha256: thumbSha,
+        mainUri,
+        thumbUri,
       });
 
       assert.equal(res.ok, true);
-      assert.equal(requests.length, 1);
-      assert.ok(requests[0].init.body instanceof FormData);
-      assert.equal(requests[0].init.headers.Authorization, "Bearer token-initial");
-      assert.equal(requests[0].init.headers["Content-Type"], undefined);
-      assert.equal(
-        requests[0].init.body.get("postId"),
-        "11111111-1111-4111-8111-111111111111"
+      assert.equal(res.path, "u1/p1/asset.webp");
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].payload.action, "sign");
+      assert.equal(requests[0].payload.mainSizeBytes, mainData.byteLength);
+      assert.equal(requests[1].payload.action, "confirm");
+      assert.equal(requests[1].payload.storagePath, "u1/p1/asset.webp");
+      assert.equal(requests[0].headers.Authorization, "Bearer token-initial");
+      assert.equal(storageUploads.length, 2);
+      assert.equal(storageUploads[0].bucket, "community-media-pending");
+      assert.equal(storageUploads[0].token, "tok-main");
+      assert.equal(storageUploads[1].token, "tok-thumb");
+
+      // Legacy FormData helper remains valid for older/compatibility callers
+      const legacyFd = apiMod.buildPendingPostImageFormData({
+        postId: "11111111-1111-4111-8111-111111111111",
+        displayOrder: 0,
+        width: 1600,
+        height: 1200,
+        sha256: mainSha,
+        thumbSha256: thumbSha,
+        mainUri,
+        thumbUri,
+      });
+      assert.ok(legacyFd instanceof FormData);
+      assert.equal(legacyFd.get("postId"), "11111111-1111-4111-8111-111111111111");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("encodes server-side search query q= on fetchMobileFeed", async () => {
+    let requestedUrl = "";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      requestedUrl = String(url);
+      return new Response(
+        JSON.stringify({
+          posts: [],
+          hasMore: false,
+          chapters: [],
+          activeChapter: null,
+          joinedChapterIds: [],
+        }),
+        { status: 200 }
       );
+    };
+    try {
+      await apiMod.fetchMobileFeed({ tab: "latest", q: "fajr srinagar" });
+      assert.match(requestedUrl, /\/api\/mobile\/feed\?/);
+      assert.match(requestedUrl, /tab=latest/);
+      assert.match(requestedUrl, /q=fajr\+srinagar|q=fajr%20srinagar/);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -473,5 +558,407 @@ describe("Error classification, Salah streak & validation schemas", () => {
       parentalConsentAttested: true,
     });
     assert.equal(valid.success, true);
+  });
+});
+
+describe("Error separation & safe diagnostics (api-client.ts + format.ts)", () => {
+  it("separates config, auth_refresh, timeout, http, and genuine network errors cleanly", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      // 1. Timeout (AbortError)
+      globalThis.fetch = async () => {
+        const err = new Error("The operation was aborted");
+        err.name = "AbortError";
+        throw err;
+      };
+      await assert.rejects(
+        () => apiMod.postCommentApi("11111111-1111-4111-8111-111111111111", "Assalamu alaikum"),
+        (err) => {
+          assert.equal(err.status, 408);
+          assert.equal(err.category, "timeout");
+          assert.equal(err.code, "REQUEST_TIMEOUT");
+          assert.equal(formatMod.classifyAppError(err).kind, "timeout");
+          return true;
+        }
+      );
+
+      // 2. Genuine fetch network failure + redacted diagnostic
+      globalThis.fetch = async () => {
+        throw new TypeError("Network request failed with Bearer secret_token_123");
+      };
+      await assert.rejects(
+        () => apiMod.postCommentApi("11111111-1111-4111-8111-111111111111", "Assalamu alaikum"),
+        (err) => {
+          assert.equal(err.status, 0);
+          assert.equal(err.category, "network");
+          assert.equal(err.code, "NETWORK_ERROR");
+          assert.ok(err.diagnostic?.includes("POST /api/posts/"));
+          assert.ok(!err.diagnostic?.includes("secret_token_123"));
+          assert.equal(formatMod.classifyAppError(err).kind, "offline");
+          return true;
+        }
+      );
+
+      // 3. HTTP error
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: "Rate limited" }), { status: 429 });
+      await assert.rejects(
+        () => apiMod.postCommentApi("11111111-1111-4111-8111-111111111111", "Assalamu alaikum"),
+        (err) => {
+          assert.equal(err.status, 429);
+          assert.equal(err.category, "http");
+          return true;
+        }
+      );
+
+      // 4. Config error classification (never disguised as offline)
+      const configErr = new apiMod.ApiHttpError(
+        0,
+        "Invalid production EXPO_PUBLIC_API_BASE_URL.",
+        { category: "config", code: "API_CONFIG_ERROR" }
+      );
+      const classifiedConfig = formatMod.classifyAppError(configErr);
+      assert.equal(classifiedConfig.kind, "unknown");
+      assert.equal(classifiedConfig.canRetry, false);
+      assert.match(classifiedConfig.message, /EXPO_PUBLIC_API_BASE_URL/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("keeps supabase.auth.refreshSession() failures separate from fetch network errors", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      // Case A: refreshSession() rejects with an exception
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: "Expired JWT" }), { status: 401 });
+      globalThis.__TEST_MOCKS__.supabase.auth.refreshSession = async () => {
+        throw new Error("SecureStore failure with eyJhbGciOi.payload.sig");
+      };
+
+      await assert.rejects(
+        () => apiMod.fetchMediaUploadStatus(),
+        (err) => {
+          assert.equal(err.status, 401);
+          assert.equal(err.category, "auth_refresh");
+          assert.equal(err.code, "AUTH_REFRESH_FAILED");
+          assert.ok(!err.message.includes("Unable to reach the server"));
+          assert.ok(!err.diagnostic?.includes("eyJhbGciOi"));
+          assert.equal(formatMod.classifyAppError(err).kind, "auth");
+          return true;
+        }
+      );
+
+      // Case B: refreshSession() returns { error }
+      globalThis.__TEST_MOCKS__.supabase.auth.refreshSession = async () => ({
+        data: { session: null },
+        error: { message: "Invalid Refresh Token" },
+      });
+
+      await assert.rejects(
+        () => apiMod.fetchMediaUploadStatus(),
+        (err) => {
+          assert.equal(err.status, 401);
+          assert.equal(err.category, "auth_refresh");
+          assert.equal(err.code, "AUTH_REFRESH_FAILED");
+          assert.equal(formatMod.classifyAppError(err).kind, "auth");
+          return true;
+        }
+      );
+
+      // Case C: refreshSession() succeeds, but retry fetch fails -> genuine network error
+      globalThis.__TEST_MOCKS__.supabase.auth.refreshSession = async () => ({
+        data: { session: { access_token: "token-refreshed" } },
+        error: null,
+      });
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls++;
+        if (calls === 1) {
+          return new Response(JSON.stringify({ error: "Expired" }), { status: 401 });
+        }
+        throw new TypeError("Network request failed");
+      };
+
+      await assert.rejects(
+        () => apiMod.fetchMediaUploadStatus(),
+        (err) => {
+          assert.equal(err.status, 0);
+          assert.equal(err.category, "network");
+          assert.equal(err.code, "NETWORK_ERROR");
+          return true;
+        }
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe("CreatePost pre-flight & rollback flow (create-post-flow.ts)", () => {
+  it("refuses photo uploads on pre-flight error or loading instead of assuming allowed", () => {
+    const errState = createFlowMod.resolveUploadPreflightState({
+      isLoading: false,
+      isError: true,
+      error: new apiMod.ApiHttpError(0, "Unable to reach the server.", {
+        category: "network",
+        code: "NETWORK_ERROR",
+      }),
+      data: undefined,
+    });
+    assert.equal(errState.status, "error");
+    assert.equal(errState.canPickPhotos, false);
+    assert.equal(errState.canSubmitPhotos, false);
+    assert.equal(errState.shouldShowRetry, true);
+
+    const loadingState = createFlowMod.resolveUploadPreflightState({
+      isLoading: true,
+      isError: false,
+      data: undefined,
+    });
+    assert.equal(loadingState.status, "checking");
+    assert.equal(loadingState.canPickPhotos, false);
+
+    const blockedState = createFlowMod.resolveUploadPreflightState({
+      isLoading: false,
+      isError: false,
+      data: {
+        uploadAllowed: false,
+        blockedReason: "Cloudinary cap reached.",
+        warningMessage: null,
+      },
+    });
+    assert.equal(blockedState.status, "blocked");
+    assert.equal(blockedState.canPickPhotos, false);
+    assert.match(blockedState.reason ?? "", /Cloudinary cap reached/);
+  });
+
+  it("preserves text-only submission even when upload pre-flight errored or blocked", async () => {
+    const created = [];
+    const errorPreflight = createFlowMod.resolveUploadPreflightState({
+      isLoading: false,
+      isError: true,
+      error: new Error("Network offline"),
+      data: undefined,
+    });
+
+    const textRes = await createFlowMod.submitCreatePostFlow({
+      images: [],
+      preflight: errorPreflight,
+      existingFailedPostId: null,
+      existingFailedUploadIndex: 0,
+      createPendingPost: async () => {
+        created.push("post-text-1");
+        return { id: "post-text-1" };
+      },
+      uploadImage: async () => {
+        throw new Error("Should not upload");
+      },
+      rollbackEmptyPendingPost: async () => {
+        throw new Error("Should not rollback");
+      },
+    });
+
+    assert.equal(textRes.outcome, "published");
+    assert.equal(textRes.postId, "post-text-1");
+    assert.equal(textRes.uploadedCount, 0);
+    assert.deepEqual(created, ["post-text-1"]);
+  });
+
+  it("prevents orphaned pending posts on pre-flight block or first-image upload failure", async () => {
+    let createCount = 0;
+    const rolledBack = [];
+
+    // Pre-flight error stops before creating DB post when images are attached
+    const errPreflight = createFlowMod.resolveUploadPreflightState({
+      isLoading: false,
+      isError: true,
+      error: new apiMod.ApiHttpError(401, "Refresh failed", {
+        category: "auth_refresh",
+        code: "AUTH_REFRESH_FAILED",
+      }),
+      data: undefined,
+    });
+    const blockedResult = await createFlowMod.submitCreatePostFlow({
+      images: [{ id: "img-1" }],
+      preflight: errPreflight,
+      existingFailedPostId: null,
+      existingFailedUploadIndex: 0,
+      createPendingPost: async () => {
+        createCount++;
+        return { id: "should-not-exist" };
+      },
+      uploadImage: async () => {},
+      rollbackEmptyPendingPost: async () => {},
+    });
+    assert.equal(blockedResult.outcome, "preflight_blocked");
+    assert.equal(createCount, 0);
+
+    // Ready preflight + first image failure -> rolls back empty pending post
+    const readyPreflight = createFlowMod.resolveUploadPreflightState({
+      isLoading: false,
+      isError: false,
+      data: { uploadAllowed: true, blockedReason: null, warningMessage: null },
+    });
+    const rollbackRes = await createFlowMod.submitCreatePostFlow({
+      images: [{ id: "img-1" }],
+      preflight: readyPreflight,
+      existingFailedPostId: null,
+      existingFailedUploadIndex: 0,
+      createPendingPost: async () => ({ id: "post-temp-1" }),
+      uploadImage: async () => {
+        throw new apiMod.ApiHttpError(0, "Unable to reach the server.", {
+          category: "network",
+          code: "NETWORK_ERROR",
+        });
+      },
+      rollbackEmptyPendingPost: async (postId) => {
+        rolledBack.push(postId);
+      },
+    });
+    assert.equal(rollbackRes.outcome, "upload_failed_rolled_back");
+    assert.deepEqual(rolledBack, ["post-temp-1"]);
+
+    // Second image failure keeps draft explicitly with failedIndex = 1
+    let attempt = 0;
+    const partialRes = await createFlowMod.submitCreatePostFlow({
+      images: [{ id: "img-1" }, { id: "img-2" }],
+      preflight: readyPreflight,
+      existingFailedPostId: null,
+      existingFailedUploadIndex: 0,
+      createPendingPost: async () => ({ id: "post-partial-1" }),
+      uploadImage: async () => {
+        attempt++;
+        if (attempt === 2) {
+          throw new apiMod.ApiHttpError(503, "Storage paused", { category: "http" });
+        }
+      },
+      rollbackEmptyPendingPost: async () => {
+        throw new Error("Should not rollback partial upload");
+      },
+    });
+    assert.equal(partialRes.outcome, "upload_failed_draft_kept");
+    assert.equal(partialRes.postId, "post-partial-1");
+    assert.equal(partialRes.failedIndex, 1);
+    assert.deepEqual(partialRes.uploadedIndices, [0]);
+
+    // Retrying with existingUploadedIndices=[0] must ONLY upload index 1
+    const retriedIndices = [];
+    const retryRes = await createFlowMod.submitCreatePostFlow({
+      images: [{ id: "img-1" }, { id: "img-2" }],
+      preflight: readyPreflight,
+      existingFailedPostId: partialRes.postId,
+      existingFailedUploadIndex: partialRes.failedIndex,
+      existingUploadedIndices: partialRes.uploadedIndices,
+      createPendingPost: async () => {
+        throw new Error("Should not create a second post on retry");
+      },
+      uploadImage: async (_postId, _img, idx) => {
+        retriedIndices.push(idx);
+      },
+      rollbackEmptyPendingPost: async () => {},
+    });
+    assert.equal(retryRes.outcome, "published");
+    assert.deepEqual(retriedIndices, [1]);
+  });
+});
+
+describe("Production API URL & local env leak validation (validate-production-api-url.mjs)", () => {
+  it("rejects localhost, private LAN IPs, non-HTTPS, and missing URLs without printing them", () => {
+    const invalidUrls = [
+      undefined,
+      "",
+      "   ",
+      "not-a-url",
+      "http://rijalul-fajr-tau.vercel.app",
+      "https://localhost:3000",
+      "https://api.localhost:3000",
+      "https://0.0.0.0:3000",
+      "https://127.0.0.1:3000",
+      "https://127.0.1.1:3000",
+      "https://10.0.2.2:3000",
+      "https://192.168.1.49:3000",
+      "https://10.20.30.40",
+      "https://172.16.0.10",
+      "https://172.31.255.1",
+      "https://169.254.1.1",
+      "https://mybox.local",
+      "https://[::1]:3000",
+    ];
+
+    for (const candidate of invalidUrls) {
+      assert.throws(
+        () => prodUrlScript.validateProductionApiUrl(candidate),
+        (err) => {
+          if (typeof candidate === "string" && candidate.trim()) {
+            assert.ok(
+              !err.message.includes(candidate.trim()),
+              `Error leaked raw URL ${candidate}`
+            );
+          }
+          return true;
+        }
+      );
+      assert.equal(envMod.isLocalOrInsecureApiUrl(candidate ?? ""), true);
+    }
+
+    assert.equal(
+      prodUrlScript.validateProductionApiUrl("https://rijalul-fajr-tau.vercel.app"),
+      true
+    );
+    assert.equal(
+      envMod.isLocalOrInsecureApiUrl("https://rijalul-fajr-tau.vercel.app"),
+      false
+    );
+  });
+
+  it("rejects all root-level .env files and variants while allowing .env.example and .env.sample", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rijal-env-check-"));
+    try {
+      // Template files and nested directory files must not be flagged
+      fs.writeFileSync(path.join(tmpDir, ".env.example"), "EXPO_PUBLIC_API_BASE_URL=\n");
+      fs.writeFileSync(path.join(tmpDir, ".env.sample"), "EXPO_PUBLIC_API_BASE_URL=\n");
+      fs.mkdirSync(path.join(tmpDir, "nested"));
+      fs.writeFileSync(path.join(tmpDir, "nested", ".env.local"), "IGNORED=1\n");
+      assert.equal(prodUrlScript.ensureNoLocalEnvFiles(tmpDir), true);
+
+      const disallowedVariants = [
+        ".env",
+        ".env.local",
+        ".env.development",
+        ".env.development.local",
+        ".env.production",
+        ".env.production.local",
+        ".env.test",
+        ".env.test.local",
+        ".env.staging",
+        ".env.staging.local",
+      ];
+
+      for (const variant of disallowedVariants) {
+        const target = path.join(tmpDir, variant);
+        fs.writeFileSync(
+          target,
+          "EXPO_PUBLIC_API_BASE_URL=http://192.168.1.49:3000\n"
+        );
+        assert.equal(prodUrlScript.isDisallowedEnvFileName(variant), true);
+        assert.throws(
+          () => prodUrlScript.ensureNoLocalEnvFiles(tmpDir),
+          (err) => {
+            assert.match(err.message, /Disallowed local env file/);
+            assert.ok(err.message.includes(variant));
+            assert.ok(!err.message.includes("192.168.1.49"));
+            return true;
+          }
+        );
+        fs.unlinkSync(target);
+      }
+
+      assert.equal(prodUrlScript.isDisallowedEnvFileName(".env.example"), false);
+      assert.equal(prodUrlScript.isDisallowedEnvFileName(".env.sample"), false);
+      assert.equal(prodUrlScript.ensureNoLocalEnvFiles(tmpDir), true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

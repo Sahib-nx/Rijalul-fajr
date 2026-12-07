@@ -108,6 +108,7 @@ export interface ClassifiedAppError {
 
 function extractRawErrorInfo(err: unknown): {
   status?: number;
+  category?: string;
   code?: string;
   raw: string;
 } {
@@ -116,16 +117,21 @@ function extractRawErrorInfo(err: unknown): {
   if (typeof err === "object") {
     const maybe = err as {
       status?: unknown;
+      category?: unknown;
       code?: unknown;
       message?: unknown;
       name?: unknown;
     };
     const status = typeof maybe.status === "number" ? maybe.status : undefined;
+    const category =
+      typeof maybe.category === "string"
+        ? maybe.category.trim().toLowerCase()
+        : undefined;
     const code =
       typeof maybe.code === "string" ? maybe.code.trim().toUpperCase() : undefined;
     const raw =
       typeof maybe.message === "string" ? maybe.message.trim() : "";
-    return { status, code, raw };
+    return { status, category, code, raw };
   }
   return { raw: "" };
 }
@@ -134,10 +140,33 @@ export function classifyAppError(
   err: unknown,
   fallback = "Something went wrong. Please try again."
 ): ClassifiedAppError {
-  const { status, code, raw } = extractRawErrorInfo(err);
+  const { status, category, code, raw } = extractRawErrorInfo(err);
   const lower = raw.toLowerCase();
 
+  if (category === "config" || code === "API_CONFIG_ERROR") {
+    return {
+      kind: "unknown",
+      title: "App configuration error",
+      message:
+        raw ||
+        "Server URL is not configured correctly for this build. Contact support or update the app.",
+      canRetry: false,
+    };
+  }
+
+  if (category === "auth_refresh" || code === "AUTH_REFRESH_FAILED") {
+    return {
+      kind: "auth",
+      title: "Session expired",
+      message:
+        raw ||
+        "Your session has expired and could not be refreshed. Please sign in again.",
+      canRetry: false,
+    };
+  }
+
   if (
+    category === "timeout" ||
     status === 408 ||
     lower.includes("timed out") ||
     lower.includes("timeout") ||
@@ -153,6 +182,7 @@ export function classifyAppError(
   }
 
   if (
+    category === "network" ||
     status === 0 ||
     lower.includes("network request failed") ||
     lower.includes("failed to fetch") ||

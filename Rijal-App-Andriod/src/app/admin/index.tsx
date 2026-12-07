@@ -28,7 +28,6 @@ import {
 } from "@/components/ui/StateViews";
 import {
   useAdminOverview,
-  useAdminResources,
   useUpsertResourceMutation,
 } from "@/hooks/useSupabaseQueries";
 import { uploadResourcePdfMobileApi } from "@/lib/api-client";
@@ -50,7 +49,6 @@ export default function AdminOverviewScreen() {
   const router = useRouter();
 
   const overviewQuery = useAdminOverview();
-  const resourcesQuery = useAdminResources();
   const upsertResource = useUpsertResourceMutation();
   const [uploadingAzkar, setUploadingAzkar] = useState<
     "morning" | "evening" | null
@@ -70,7 +68,7 @@ export default function AdminOverviewScreen() {
   );
 
   const azkarSlots = useMemo(() => {
-    const items = resourcesQuery.data?.resources ?? [];
+    const items = overviewQuery.data?.azkarResources ?? [];
     const morning =
       items.find((r) => r.slug === "morning-azkar-pdf") ??
       items.find(
@@ -92,7 +90,7 @@ export default function AdminOverviewScreen() {
       ) ??
       null;
     return { morning, evening };
-  }, [resourcesQuery.data]);
+  }, [overviewQuery.data?.azkarResources]);
 
   const handleUploadAzkarPdf = async (period: "morning" | "evening") => {
     const existing =
@@ -191,7 +189,6 @@ export default function AdminOverviewScreen() {
     <ScreenWrapper
       onRefresh={() => {
         void overviewQuery.refetch();
-        if (isModOrAdmin) void resourcesQuery.refetch();
       }}
       refreshing={overviewQuery.isRefetching}
     >

@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/StateViews";
 import { useCommunityFeed } from "@/hooks/useSupabaseQueries";
 import { POST_CATEGORY_OPTIONS } from "@/lib/constants";
+import { loadLocalReactionChoices } from "@/lib/supabase-data";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
@@ -50,6 +51,10 @@ export default function CommunityScreen() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
   useEffect(() => {
+    void loadLocalReactionChoices();
+  }, []);
+
+  useEffect(() => {
     const id = setTimeout(() => setDebouncedQuery(searchText.trim().toLowerCase()), 250);
     return () => clearTimeout(id);
   }, [searchText]);
@@ -58,25 +63,16 @@ export default function CommunityScreen() {
     tab,
     chapterSlug: tab === "explore" && chapterSlug ? chapterSlug : undefined,
     category: category || undefined,
+    q: debouncedQuery || undefined,
   });
 
   const firstPage = feedQuery.data?.pages[0];
   const joinedIds = firstPage?.joinedChapterIds ?? [];
 
-  const allPosts = useMemo(
+  const posts = useMemo(
     () => (feedQuery.data?.pages ?? []).flatMap((p) => p.posts),
     [feedQuery.data]
   );
-
-  const posts = useMemo(() => {
-    if (!debouncedQuery) return allPosts;
-    return allPosts.filter((p) => {
-      const hay = `${p.content} ${p.author?.safe_display_name ?? ""} ${
-        p.chapter?.name ?? ""
-      } ${p.chapter?.district ?? ""}`.toLowerCase();
-      return hay.includes(debouncedQuery);
-    });
-  }, [allPosts, debouncedQuery]);
 
   const chapterList = firstPage?.chapters;
   const chapters = useMemo(() => chapterList ?? [], [chapterList]);

@@ -471,6 +471,7 @@ export async function preparePostImageCloudinaryPromotion(
   const guard = evaluateCloudinaryUploadGuard({
     usageResult,
     operation: "member_post_promotion",
+    now: deps?.usageDeps?.now?.(),
   });
   if (!guard.allowed) {
     throw new Error(

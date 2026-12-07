@@ -7,6 +7,8 @@ import {
   MediaServiceHttpError,
 } from "@/lib/media/curated-media-service";
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   try {
     const auth = await requireActiveMemberFromRequest(request, {

@@ -32,22 +32,77 @@ import type {
   UserRole,
 } from "@/types/database";
 
+export type ApiErrorCategory =
+  | "config"
+  | "auth_refresh"
+  | "timeout"
+  | "http"
+  | "network";
+
 export class ApiHttpError extends Error {
   readonly status: number;
+  readonly category: ApiErrorCategory;
   readonly code?: string;
   readonly textOnlyAllowed?: boolean;
+  readonly diagnostic?: string;
 
   constructor(
     status: number,
     message: string,
-    opts?: { code?: string; textOnlyAllowed?: boolean }
+    opts?: {
+      category?: ApiErrorCategory;
+      code?: string;
+      textOnlyAllowed?: boolean;
+      diagnostic?: string;
+    }
   ) {
     super(message);
     this.name = "ApiHttpError";
     this.status = status;
+    this.category =
+      opts?.category ??
+      (status === 408 ? "timeout" : status === 0 ? "network" : "http");
     this.code = opts?.code;
     this.textOnlyAllowed = opts?.textOnlyAllowed;
+    this.diagnostic = opts?.diagnostic;
   }
+}
+
+export function sanitizeErrorDiagnostic(
+  err: unknown,
+  contextLabel?: string
+): string | undefined {
+  const parts: string[] = [];
+  if (contextLabel) {
+    parts.push(contextLabel.split("?")[0]);
+  }
+  if (err && typeof err === "object") {
+    const record = err as { name?: unknown; code?: unknown; message?: unknown };
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const code =
+      typeof record.code === "string" || typeof record.code === "number"
+        ? String(record.code).trim()
+        : "";
+    const rawMsg =
+      typeof record.message === "string" ? record.message.trim() : "";
+    const scrubbedMsg = rawMsg
+      .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [redacted]")
+      .replace(/\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[jwt]")
+      .replace(/([?&](?:token|apikey|api_key|secret|password|auth)=)[^&\s]+/gi, "$1[redacted]")
+      .replace(/https?:\/\/[^/\s:@]+:[^/\s@]+@/gi, "https://[redacted]@")
+      .replace(/\s+/g, " ")
+      .slice(0, 120);
+
+    const detail = [name, code ? `code=${code}` : "", scrubbedMsg]
+      .filter(Boolean)
+      .join(": ");
+    if (detail) parts.push(detail);
+  } else if (typeof err === "string" && err.trim()) {
+    parts.push(err.trim().slice(0, 120));
+  }
+
+  const combined = parts.filter(Boolean).join(" | ").slice(0, 180);
+  return combined || undefined;
 }
 
 async function getAccessToken(): Promise<string | null> {
@@ -91,14 +146,40 @@ async function apiFetch<T>(
   } catch (err) {
     throw new ApiHttpError(
       0,
-      err instanceof Error ? err.message : "Invalid server configuration."
+      err instanceof Error ? err.message : "Invalid server configuration.",
+      {
+        category: "config",
+        code: "API_CONFIG_ERROR",
+        diagnostic: sanitizeErrorDiagnostic(err, "EXPO_PUBLIC_API_BASE_URL"),
+      }
     );
   }
 
   const method = options.method ?? "GET";
   const isSafeRetryableGet = method === "GET" && !options.formData;
+  const pathOnly = path.split("?")[0] || "/";
   const url = `${apiBaseUrl}${path}`;
   const timeoutMs = options.timeoutMs ?? 15000;
+
+  const mapFetchRejection = (err: unknown): ApiHttpError => {
+    const diagnostic = sanitizeErrorDiagnostic(err, `${method} ${pathOnly}`);
+    if (err instanceof Error && err.name === "AbortError") {
+      return new ApiHttpError(
+        408,
+        "Request timed out. Please check your connection.",
+        {
+          category: "timeout",
+          code: "REQUEST_TIMEOUT",
+          diagnostic,
+        }
+      );
+    }
+    return new ApiHttpError(0, buildUnreachableServerMessage(apiBaseUrl), {
+      category: "network",
+      code: "NETWORK_ERROR",
+      diagnostic,
+    });
+  };
 
   const perform = async (token: string | null): Promise<Response> => {
     const controller = new AbortController();
@@ -130,7 +211,11 @@ async function apiFetch<T>(
 
   let token = await getAccessToken();
   if (options.requireAuth && !token) {
-    throw new ApiHttpError(401, "Please sign in to continue.");
+    throw new ApiHttpError(401, "Please sign in to continue.", {
+      category: "http",
+      code: "AUTH_REQUIRED",
+      diagnostic: `${method} ${pathOnly}`,
+    });
   }
 
   let response: Response;
@@ -151,13 +236,7 @@ async function apiFetch<T>(
       lastNetworkError = null;
       break;
     } catch (err) {
-      const apiErr =
-        err instanceof Error && err.name === "AbortError"
-          ? new ApiHttpError(
-              408,
-              "Request timed out. Please check your connection."
-            )
-          : new ApiHttpError(0, buildUnreachableServerMessage(apiBaseUrl));
+      const apiErr = mapFetchRejection(err);
       lastNetworkError = apiErr;
       if (isSafeRetryableGet && attempt < maxAttempts) {
         await sleep(450);
@@ -171,23 +250,46 @@ async function apiFetch<T>(
     throw lastNetworkError;
   }
 
-  // Refresh expired access token once on 401 and retry
+  // Refresh expired access token once on 401 and retry; keep auth refresh errors separate from network fetch errors
   if (response!.status === 401 && token) {
+    let nextToken: string | null = null;
     try {
-      const { data: refreshed } = await supabase.auth.refreshSession();
-      const nextToken = refreshed.session?.access_token ?? null;
-      if (nextToken && nextToken !== token) {
-        token = nextToken;
-        response = await perform(token);
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
+      const { data: refreshed, error: refreshErr } =
+        await supabase.auth.refreshSession();
+      if (refreshErr) {
         throw new ApiHttpError(
-          408,
-          "Request timed out. Please check your connection."
+          401,
+          "Your session expired and could not be refreshed. Please sign in again.",
+          {
+            category: "auth_refresh",
+            code: "AUTH_REFRESH_FAILED",
+            diagnostic: sanitizeErrorDiagnostic(refreshErr, `${method} ${pathOnly}`),
+          }
         );
       }
-      throw new ApiHttpError(0, buildUnreachableServerMessage(apiBaseUrl));
+      nextToken = refreshed?.session?.access_token ?? null;
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
+      throw new ApiHttpError(
+        401,
+        "Your session expired and could not be refreshed. Please sign in again.",
+        {
+          category: "auth_refresh",
+          code: "AUTH_REFRESH_FAILED",
+          diagnostic: sanitizeErrorDiagnostic(err, `${method} ${pathOnly}`),
+        }
+      );
+    }
+
+    if (nextToken && nextToken !== token) {
+      token = nextToken;
+      try {
+        response = await perform(token);
+      } catch (err) {
+        throw mapFetchRejection(err);
+      }
     }
   }
 
@@ -227,11 +329,13 @@ async function apiFetch<T>(
       finalResponse.status,
       typeof parsed.error === "string" ? parsed.error : fallbackMsg,
       {
+        category: "http",
         code: typeof parsed.code === "string" ? parsed.code : undefined,
         textOnlyAllowed:
           typeof parsed.textOnlyAllowed === "boolean"
             ? parsed.textOnlyAllowed
             : undefined,
+        diagnostic: `HTTP ${finalResponse.status} (${method} ${pathOnly})`,
       }
     );
   }
@@ -243,6 +347,7 @@ export async function fetchMobileFeed(params: {
   tab: FeedFilter;
   chapterSlug?: string;
   category?: string;
+  q?: string;
   page?: number;
 }): Promise<{
   posts: Post[];
@@ -255,6 +360,7 @@ export async function fetchMobileFeed(params: {
   qs.set("tab", params.tab);
   if (params.chapterSlug) qs.set("chapterSlug", params.chapterSlug);
   if (params.category) qs.set("category", params.category);
+  if (params.q) qs.set("q", params.q);
   if (params.page && params.page > 1) qs.set("page", String(params.page));
 
   return apiFetch(`/api/mobile/feed?${qs.toString()}`);
@@ -380,24 +486,94 @@ export async function uploadPendingPostImageApi(params: {
   sha256Hash: string;
   usageWarning: string | null;
 }> {
-  if (Platform.OS !== "web") {
-    const formData = buildPendingPostImageFormData(params);
-    return apiFetch("/api/media/upload", {
-      method: "POST",
-      formData,
-      requireAuth: true,
-      timeoutMs: 45000,
-    });
-  }
-
-  const [mainBase64, thumbBase64] = await Promise.all([
-    readUriBase64(params.mainUri),
-    readUriBase64(params.thumbUri),
+  const [mainBuf, thumbBuf] = await Promise.all([
+    readUriArrayBuffer(params.mainUri),
+    readUriArrayBuffer(params.thumbUri),
   ]);
 
-  return apiFetch("/api/media/upload", {
+  const signRes = await apiFetch<{
+    ok: true;
+    storagePath: string;
+    thumbnailPath: string;
+    mainSignedUrl: string;
+    mainToken: string;
+    thumbSignedUrl: string;
+    thumbToken: string;
+    usageWarning: string | null;
+  }>("/api/media/upload", {
     method: "POST",
     body: {
+      action: "sign",
+      postId: params.postId,
+      displayOrder: params.displayOrder,
+      mainSizeBytes: mainBuf.byteLength,
+      thumbSizeBytes: thumbBuf.byteLength,
+      mainMime: "image/webp",
+      thumbMime: "image/webp",
+      sha256: params.sha256,
+      thumbSha256: params.thumbSha256,
+    },
+    requireAuth: true,
+    timeoutMs: 25000,
+  });
+
+  const [mainUpload, thumbUpload] = await Promise.all([
+    supabase.storage
+      .from("community-media-pending")
+      .uploadToSignedUrl(signRes.storagePath, signRes.mainToken, mainBuf, {
+        contentType: "image/webp",
+        upsert: false,
+      }),
+    supabase.storage
+      .from("community-media-pending")
+      .uploadToSignedUrl(signRes.thumbnailPath, signRes.thumbToken, thumbBuf, {
+        contentType: "image/webp",
+        upsert: false,
+      }),
+  ]);
+
+  const storageErr = mainUpload.error ?? thumbUpload.error;
+  if (storageErr) {
+    const diagnostic = sanitizeErrorDiagnostic(
+      storageErr,
+      "PUT storage/community-media-pending"
+    );
+    const errName = (storageErr as { name?: string }).name ?? "";
+    const rawMsg = (storageErr.message ?? "").toLowerCase();
+    if (errName === "AbortError" || rawMsg.includes("abort") || rawMsg.includes("timeout")) {
+      throw new ApiHttpError(
+        408,
+        "Photo storage upload timed out. Please check your connection and try again.",
+        { category: "timeout", code: "REQUEST_TIMEOUT", diagnostic }
+      );
+    }
+    if (
+      rawMsg.includes("network request failed") ||
+      rawMsg.includes("failed to fetch")
+    ) {
+      throw new ApiHttpError(
+        0,
+        "Unable to reach media storage. Please check your internet connection and try again.",
+        { category: "network", code: "STORAGE_NETWORK_ERROR", diagnostic }
+      );
+    }
+    throw new ApiHttpError(
+      502,
+      storageErr.message || "Direct photo storage upload failed. Please retry.",
+      { category: "http", code: "STORAGE_UPLOAD_FAILED", diagnostic }
+    );
+  }
+
+  const confirmed = await apiFetch<{
+    ok: true;
+    path: string;
+    fileSizeBytes: number;
+    sha256Hash: string;
+    usageWarning: string | null;
+  }>("/api/media/upload", {
+    method: "POST",
+    body: {
+      action: "confirm",
       postId: params.postId,
       displayOrder: params.displayOrder,
       ...(Number.isFinite(params.width) && params.width > 0
@@ -406,16 +582,19 @@ export async function uploadPendingPostImageApi(params: {
       ...(Number.isFinite(params.height) && params.height > 0
         ? { height: Math.round(params.height) }
         : {}),
+      storagePath: signRes.storagePath,
+      thumbnailPath: signRes.thumbnailPath,
       sha256: params.sha256,
       thumbSha256: params.thumbSha256,
-      mainBase64,
-      thumbBase64,
-      mainMime: "image/webp",
-      thumbMime: "image/webp",
     },
     requireAuth: true,
-    timeoutMs: 45000,
+    timeoutMs: 25000,
   });
+
+  return {
+    ...confirmed,
+    usageWarning: confirmed.usageWarning ?? signRes.usageWarning ?? null,
+  };
 }
 
 export async function submitJoinRequestApi(input: {
@@ -445,6 +624,7 @@ export interface AdminOverviewResponse {
   role: UserRole;
   metrics?: AdminOverviewMetrics;
   recentLogs?: AdminModerationLog[];
+  azkarResources?: ResourceItem[];
   coordinatorSummary?: {
     masjidCount: number;
     memberCount: number;
@@ -476,7 +656,7 @@ export async function moderatePostAdminApi(params: {
       method: "POST",
       body: { decision: params.decision, reason: params.reason },
       requireAuth: true,
-      timeoutMs: 30000,
+      timeoutMs: 45000,
     }
   );
 }
@@ -722,6 +902,7 @@ export async function uploadCuratedEventCoverMobileApi(params: {
       overrideReason: params.overrideReason,
     },
     requireAuth: true,
+    timeoutMs: 25000,
   });
 
   const { signedUpload } = signRes;
@@ -752,12 +933,22 @@ export async function uploadCuratedEventCoverMobileApi(params: {
       signal: cloudController.signal,
     });
   } catch (err) {
+    const diagnostic = sanitizeErrorDiagnostic(err, "POST cloudinary/image/upload");
     if (err instanceof Error && err.name === "AbortError") {
-      throw new ApiHttpError(408, "Event cover upload timed out.");
+      throw new ApiHttpError(408, "Event cover upload timed out.", {
+        category: "timeout",
+        code: "REQUEST_TIMEOUT",
+        diagnostic,
+      });
     }
     throw new ApiHttpError(
       0,
-      "Unable to reach media CDN for cover upload. Please check your connection and retry."
+      "Unable to reach media CDN for cover upload. Please check your connection and retry.",
+      {
+        category: "network",
+        code: "CDN_NETWORK_ERROR",
+        diagnostic,
+      }
     );
   } finally {
     clearTimeout(cloudTimer);
@@ -770,7 +961,12 @@ export async function uploadCuratedEventCoverMobileApi(params: {
   if (!cloudRes.ok || !cloudJson.version || !cloudJson.signature) {
     throw new ApiHttpError(
       cloudRes.status || 502,
-      cloudJson.error?.message ?? "Direct Cloudinary upload failed."
+      cloudJson.error?.message ?? "Direct Cloudinary upload failed.",
+      {
+        category: "http",
+        code: "CDN_UPLOAD_FAILED",
+        diagnostic: `HTTP ${cloudRes.status || 502} (POST cloudinary/image/upload)`,
+      }
     );
   }
 

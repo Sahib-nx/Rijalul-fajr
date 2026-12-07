@@ -109,6 +109,7 @@ export async function queryCommunityFeedPostsWithClient(
     viewerDistrict?: string | null;
     chapters: Chapter[];
     category?: string;
+    searchQuery?: string;
     page: number;
     includeReactionBreakdown?: boolean;
   },
@@ -154,6 +155,16 @@ export async function queryCommunityFeedPostsWithClient(
       query = query.eq("activity_category", params.category as PostCategory);
     }
 
+    if (params.searchQuery) {
+      const escaped = params.searchQuery
+        .trim()
+        .slice(0, 80)
+        .replace(/[\\%_]/g, (m) => `\\${m}`);
+      if (escaped) {
+        query = query.ilike("content", `%${escaped}%`);
+      }
+    }
+
     return query;
   };
 
@@ -192,29 +203,70 @@ export async function queryCommunityFeedPostsWithClient(
   let hydrated: Post[];
 
   if (params.includeReactionBreakdown) {
-    const [hydratedList, reactionMeta, commentsRes] = await Promise.all([
+    const [hydratedList, summaryRpc] = await Promise.all([
       hydratePublicPosts(supabase, pagePosts, urlDeps),
-      fetchReactionsBreakdown(supabase, postIds, params.viewerId),
-      supabase
-        .from("comments")
-        .select("post_id")
-        .in("post_id", postIds)
-        .eq("status", "approved"),
+      supabase.rpc("get_post_engagement_summary", { p_post_ids: postIds }),
     ]);
     hydrated = hydratedList;
-    reactionBreakdown = reactionMeta.breakdown;
-    viewerReactionMap = reactionMeta.viewerReaction;
-    for (const [pid, cnt] of reactionMeta.counts.entries()) {
-      reactionCounts.set(pid, cnt);
-    }
-    for (const pid of reactionMeta.viewerReacted) {
-      viewerReacted.add(pid);
-    }
-    for (const c of commentsRes.data ?? []) {
-      commentCounts.set(
-        c.post_id,
-        (commentCounts.get(c.post_id) ?? 0) + 1
-      );
+
+    if (!summaryRpc.error && Array.isArray(summaryRpc.data)) {
+      reactionBreakdown = new Map();
+      viewerReactionMap = new Map();
+      for (const row of summaryRpc.data as Array<{
+        post_id: string;
+        reaction_count: number | string;
+        comment_count: number | string;
+        viewer_has_reacted: boolean;
+        viewer_reaction: string | null;
+        reaction_breakdown: Record<string, number | string> | null;
+      }>) {
+        reactionCounts.set(row.post_id, Number(row.reaction_count) || 0);
+        commentCounts.set(row.post_id, Number(row.comment_count) || 0);
+        if (row.viewer_has_reacted) {
+          viewerReacted.add(row.post_id);
+          viewerReactionMap.set(
+            row.post_id,
+            normalizeReactionType(row.viewer_reaction)
+          );
+        }
+        const parsedBreakdown: Partial<Record<ReactionType, number>> = {};
+        if (
+          row.reaction_breakdown &&
+          typeof row.reaction_breakdown === "object"
+        ) {
+          for (const [k, v] of Object.entries(row.reaction_breakdown)) {
+            const count = Number(v) || 0;
+            if (count > 0) {
+              const kind = normalizeReactionType(k);
+              parsedBreakdown[kind] = (parsedBreakdown[kind] ?? 0) + count;
+            }
+          }
+        }
+        reactionBreakdown.set(row.post_id, parsedBreakdown);
+      }
+    } else {
+      const [reactionMeta, commentsRes] = await Promise.all([
+        fetchReactionsBreakdown(supabase, postIds, params.viewerId),
+        supabase
+          .from("comments")
+          .select("post_id")
+          .in("post_id", postIds)
+          .eq("status", "approved"),
+      ]);
+      reactionBreakdown = reactionMeta.breakdown;
+      viewerReactionMap = reactionMeta.viewerReaction;
+      for (const [pid, cnt] of reactionMeta.counts.entries()) {
+        reactionCounts.set(pid, cnt);
+      }
+      for (const pid of reactionMeta.viewerReacted) {
+        viewerReacted.add(pid);
+      }
+      for (const c of commentsRes.data ?? []) {
+        commentCounts.set(
+          c.post_id,
+          (commentCounts.get(c.post_id) ?? 0) + 1
+        );
+      }
     }
   } else {
     const [hydratedList, engagementRpc] = await Promise.all([

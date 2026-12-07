@@ -20,13 +20,22 @@ export async function GET(request: Request) {
       context.profile.role === "super_admin";
 
     if (isModOrAdmin) {
-      const overview = await getAdminOverviewMetrics(context.supabase);
+      const [overview, azkarRes] = await Promise.all([
+        getAdminOverviewMetrics(context.supabase),
+        context.supabase
+          .from("resources")
+          .select("*")
+          .or("slug.in.(morning-azkar-pdf,evening-azkar-pdf),resource_type.eq.document")
+          .order("updated_at", { ascending: false })
+          .limit(20),
+      ]);
       const durMs = Math.round(performance.now() - startedAt);
       return NextResponse.json(
         {
           role: context.profile.role,
           metrics: overview.metrics,
           recentLogs: overview.recentLogs,
+          azkarResources: azkarRes.data ?? [],
         },
         {
           headers: {

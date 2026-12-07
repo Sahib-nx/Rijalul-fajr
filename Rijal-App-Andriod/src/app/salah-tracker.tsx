@@ -35,7 +35,9 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/providers/ToastProvider";
 import { FONT_FAMILIES, RADII, SPACING } from "@/theme/tokens";
-import type { PrayerName, SalahStatus } from "@/types/database";
+import type { PrayerName, SalahEntry, SalahStatus } from "@/types/database";
+
+const EMPTY_SALAH_ENTRIES: SalahEntry[] = [];
 
 const STATUS_CHOICES: SalahStatus[] = [
   "on_time",
@@ -63,7 +65,7 @@ export default function SalahTrackerScreen() {
   const upsertMutation = useUpsertSalahMutation();
   const clearMutation = useClearSalahMutation();
 
-  const entries = entriesQuery.data ?? [];
+  const entries = entriesQuery.data ?? EMPTY_SALAH_ENTRIES;
 
   const dayMap = useMemo(() => {
     const map = new Map<PrayerName, SalahStatus>();

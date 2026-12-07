@@ -232,6 +232,570 @@ async function cleanupFailedPendingObjects(params: {
   return { immediateDeleted: false, queued: allQueued };
 }
 
+const extensionByAllowedMime: Record<AllowedMime, string> = {
+  "image/webp": "webp",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+};
+
+function isOwnedPendingImagePath(
+  objectPath: string,
+  userId: string,
+  postId: string,
+  isThumb: boolean
+): boolean {
+  const prefix = `${userId}/${postId}/`;
+  if (!objectPath.startsWith(prefix)) return false;
+  if (objectPath.includes("..") || objectPath.includes("//")) return false;
+  const filename = objectPath.slice(prefix.length);
+  return isThumb
+    ? /^[0-9a-f-]{36}_thumb\.webp$/i.test(filename)
+    : /^[0-9a-f-]{36}\.(webp|jpg|png)$/i.test(filename);
+}
+
+function normalizeDeclaredImageMime(declared: string | null | undefined): AllowedMime {
+  const normalized = (declared ?? "image/webp").trim().toLowerCase();
+  if (normalized === "image/jpg" || normalized === "image/jpeg") {
+    return "image/jpeg";
+  }
+  if (normalized === "image/png") {
+    return "image/png";
+  }
+  if (normalized === "image/webp") {
+    return "image/webp";
+  }
+  throw new MemberUploadHttpError(
+    400,
+    "Only authentic WebP, JPEG, or PNG images are permitted."
+  );
+}
+
+function validateImageSizesAndOrder(params: {
+  postId: string;
+  displayOrder: number;
+  mainBytesLength: number;
+  thumbBytesLength: number;
+}): void {
+  if (!UUID_PATTERN.test(params.postId)) {
+    throw new MemberUploadHttpError(400, "Invalid post identifier.");
+  }
+
+  if (
+    !Number.isInteger(params.displayOrder) ||
+    params.displayOrder < 0 ||
+    params.displayOrder >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      `Maximum ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} images per post is permitted.`
+    );
+  }
+
+  if (
+    !Number.isFinite(params.mainBytesLength) ||
+    !Number.isFinite(params.thumbBytesLength) ||
+    params.mainBytesLength <= 0 ||
+    params.thumbBytesLength <= 0
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      "Empty or zero-byte image files are not allowed."
+    );
+  }
+
+  if (
+    params.mainBytesLength > MEDIA_QUOTAS.MAX_FILE_BYTES ||
+    params.thumbBytesLength > MEDIA_QUOTAS.MAX_FILE_BYTES
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      "Image exceeds the 5 MB per-file upload limit."
+    );
+  }
+
+  if (
+    params.mainBytesLength + params.thumbBytesLength >
+    MEDIA_QUOTAS.MAX_FILE_BYTES
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      "Combined image and thumbnail size exceeds the 5 MB upload limit."
+    );
+  }
+}
+
+async function assertPendingPostQuotaAndDuplicate(params: {
+  userId: string;
+  postId: string;
+  quotaBytes: number;
+  profileStorageBytesUsed?: number;
+  sha256Hash?: string | null;
+  userSupabase: SupabaseClient;
+  adminClient: SupabaseClient | null;
+}): Promise<void> {
+  const quotaReader = params.adminClient ?? params.userSupabase;
+  const [{ data: post }, { count: existingImageCount }, { data: freshProfile }] =
+    await Promise.all([
+      params.userSupabase
+        .from("posts")
+        .select("id, author_id, status")
+        .eq("id", params.postId)
+        .single(),
+      params.userSupabase
+        .from("post_images")
+        .select("id", { count: "exact", head: true })
+        .eq("post_id", params.postId),
+      quotaReader
+        .from("profiles")
+        .select("storage_bytes_used")
+        .eq("id", params.userId)
+        .single(),
+    ]);
+
+  if (!post || post.author_id !== params.userId || post.status !== "pending") {
+    throw new MemberUploadHttpError(
+      403,
+      "Images may only be attached to your own pending post."
+    );
+  }
+
+  if ((existingImageCount ?? 0) >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST) {
+    throw new MemberUploadHttpError(
+      400,
+      `A post may contain at most ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} photographs.`
+    );
+  }
+
+  const currentUsedBytes =
+    typeof freshProfile?.storage_bytes_used === "number"
+      ? freshProfile.storage_bytes_used
+      : params.profileStorageBytesUsed ?? 0;
+
+  if (
+    currentUsedBytes + params.quotaBytes >
+    MEDIA_QUOTAS.USER_TOTAL_BYTES_QUOTA
+  ) {
+    throw new MemberUploadHttpError(
+      429,
+      "Your member photo storage quota (50 MB) has been reached. Remove older posts or contact a moderator."
+    );
+  }
+
+  if (params.sha256Hash) {
+    const { data: duplicate } = await params.userSupabase
+      .from("post_images")
+      .select("id")
+      .eq("post_id", params.postId)
+      .eq("sha256_hash", params.sha256Hash)
+      .limit(1);
+
+    if (duplicate && duplicate.length > 0) {
+      throw new MemberUploadHttpError(
+        409,
+        "This photograph is already attached to this post (duplicate prevented)."
+      );
+    }
+  }
+}
+
+export interface SignedPendingUploadPrepResult {
+  storagePath: string;
+  thumbnailPath: string;
+  mainSignedUrl: string;
+  mainToken: string;
+  thumbSignedUrl: string;
+  thumbToken: string;
+  usageWarning: string | null;
+}
+
+/**
+ * Validates member upload rate limits, Cloudinary usage policy, post ownership,
+ * and quota, then generates signed direct-to-Supabase Storage URLs for the
+ * main and thumbnail files so binaries bypass the Vercel serverless payload cap.
+ */
+export async function prepareSignedPendingPostImageUpload(
+  input: {
+    userId: string;
+    role: UserRole;
+    accountStatus: string;
+    profileStorageBytesUsed?: number;
+    postId: string;
+    displayOrder: number;
+    mainSizeBytes: number;
+    thumbSizeBytes: number;
+    declaredMainMime?: string | null;
+    declaredThumbMime?: string | null;
+    sha256: string;
+    thumbSha256: string;
+  },
+  deps: MemberUploadDeps
+): Promise<SignedPendingUploadPrepResult> {
+  assertCanUploadMemberMedia({
+    userId: input.userId,
+    role: input.role,
+    accountStatus: input.accountStatus,
+  });
+
+  validateImageSizesAndOrder({
+    postId: input.postId,
+    displayOrder: input.displayOrder,
+    mainBytesLength: input.mainSizeBytes,
+    thumbBytesLength: input.thumbSizeBytes,
+  });
+
+  if (
+    !validateDeclaredMime(input.declaredMainMime) ||
+    !validateDeclaredMime(input.declaredThumbMime)
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      "Only authentic WebP, JPEG, or PNG images are permitted."
+    );
+  }
+
+  const trimmedMainSha = input.sha256.trim().toLowerCase();
+  const trimmedThumbSha = input.thumbSha256.trim().toLowerCase();
+  if (
+    !SHA256_HEX_PATTERN.test(trimmedMainSha) ||
+    !SHA256_HEX_PATTERN.test(trimmedThumbSha)
+  ) {
+    throw new MemberUploadHttpError(400, "Valid SHA-256 checksums are required.");
+  }
+
+  const normalizedMime = normalizeDeclaredImageMime(input.declaredMainMime);
+  const ext = extensionByAllowedMime[normalizedMime];
+
+  const adminClient =
+    deps.admin !== undefined
+      ? deps.admin
+      : hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : null;
+
+  if (adminClient) {
+    const { data: rlRows, error: rlErr } = await adminClient.rpc(
+      "consume_media_rate_limit",
+      {
+        p_user_id: input.userId,
+        p_action: "member_upload",
+        p_max_attempts: MEMBER_UPLOAD_RATE_LIMIT.maxAttempts,
+        p_window_seconds: MEMBER_UPLOAD_RATE_LIMIT.windowSeconds,
+      }
+    );
+    if (rlErr) {
+      if (!isMissingSchemaError(rlErr)) {
+        throw new MemberUploadHttpError(
+          500,
+          redactCloudinarySecrets(`Failed checking upload rate limit: ${rlErr.message}`)
+        );
+      }
+    } else {
+      const rl = Array.isArray(rlRows) ? rlRows[0] : rlRows;
+      if (rl && rl.allowed === false) {
+        throw new MemberUploadHttpError(
+          429,
+          "You have reached the temporary photograph upload rate limit. Please try again shortly."
+        );
+      }
+    }
+  }
+
+  const now = (deps.now ?? (() => new Date()))();
+  const usageResult = await getVerifiedCloudinaryUsage(
+    { forceRefresh: false },
+    deps.usageDeps ?? (adminClient ? { admin: adminClient, now: () => now } : undefined)
+  );
+  const usageGuard = evaluateCloudinaryUploadGuard({
+    usageResult,
+    operation: "member_pending_upload",
+    actorRole: input.role,
+    now,
+  });
+
+  if (!usageGuard.allowed) {
+    throw new MemberUploadHttpError(
+      503,
+      `${
+        usageGuard.blockedReason ??
+        "Cloudinary media telemetry is unavailable or usage threshold reached."
+      } You can still submit a text-only post for moderation.`,
+      {
+        code: usageGuard.telemetryStale
+          ? "CLOUDINARY_TELEMETRY_UNAVAILABLE"
+          : "CLOUDINARY_USAGE_LIMIT_REACHED",
+        textOnlyAllowed: true,
+      }
+    );
+  }
+
+  await assertPendingPostQuotaAndDuplicate({
+    userId: input.userId,
+    postId: input.postId,
+    quotaBytes: input.mainSizeBytes,
+    profileStorageBytesUsed: input.profileStorageBytesUsed,
+    sha256Hash: trimmedMainSha,
+    userSupabase: deps.userSupabase,
+    adminClient,
+  });
+
+  const assetId = crypto.randomUUID();
+  const storagePath = `${input.userId}/${input.postId}/${assetId}.${ext}`;
+  const thumbnailPath = `${input.userId}/${input.postId}/${assetId}_thumb.webp`;
+
+  const [mainSigned, thumbSigned] = await Promise.all([
+    deps.userSupabase.storage.from(PENDING_BUCKET).createSignedUploadUrl(storagePath),
+    deps.userSupabase.storage.from(PENDING_BUCKET).createSignedUploadUrl(thumbnailPath),
+  ]);
+
+  if (mainSigned.error || !mainSigned.data?.signedUrl || !mainSigned.data?.token) {
+    throw new MemberUploadHttpError(
+      400,
+      mainSigned.error?.message
+        ? `Unable to prepare upload: ${mainSigned.error.message}`
+        : "Unable to prepare photograph upload."
+    );
+  }
+  if (thumbSigned.error || !thumbSigned.data?.signedUrl || !thumbSigned.data?.token) {
+    throw new MemberUploadHttpError(
+      400,
+      thumbSigned.error?.message
+        ? `Unable to prepare thumbnail upload: ${thumbSigned.error.message}`
+        : "Unable to prepare thumbnail upload."
+    );
+  }
+
+  return {
+    storagePath,
+    thumbnailPath,
+    mainSignedUrl: mainSigned.data.signedUrl,
+    mainToken: mainSigned.data.token,
+    thumbSignedUrl: thumbSigned.data.signedUrl,
+    thumbToken: thumbSigned.data.token,
+    usageWarning: usageGuard.warningMessage,
+  };
+}
+
+/**
+ * Verifies a direct-to-Supabase pending image upload (ownership, size, magic
+ * bytes, dimensions, SHA-256 integrity, and member quota) and records the
+ * `post_images` row atomically, cleaning up failed storage objects on error.
+ */
+export async function confirmSignedPendingPostImageUpload(
+  input: {
+    userId: string;
+    role: UserRole;
+    accountStatus: string;
+    profileStorageBytesUsed?: number;
+    postId: string;
+    displayOrder: number;
+    width?: number | null;
+    height?: number | null;
+    storagePath: string;
+    thumbnailPath: string;
+    sha256: string;
+    thumbSha256: string;
+  },
+  deps: MemberUploadDeps & {
+    downloadPendingPair?: (
+      storagePath: string,
+      thumbnailPath: string
+    ) => Promise<{ mainBytes: Buffer; thumbBytes: Buffer }>;
+  }
+): Promise<MemberUploadResult> {
+  assertCanUploadMemberMedia({
+    userId: input.userId,
+    role: input.role,
+    accountStatus: input.accountStatus,
+  });
+
+  if (!UUID_PATTERN.test(input.postId)) {
+    throw new MemberUploadHttpError(400, "Invalid post identifier.");
+  }
+
+  if (
+    !Number.isInteger(input.displayOrder) ||
+    input.displayOrder < 0 ||
+    input.displayOrder >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST
+  ) {
+    throw new MemberUploadHttpError(
+      400,
+      `Maximum ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} images per post is permitted.`
+    );
+  }
+
+  if (
+    !isOwnedPendingImagePath(input.storagePath, input.userId, input.postId, false) ||
+    !isOwnedPendingImagePath(input.thumbnailPath, input.userId, input.postId, true)
+  ) {
+    throw new MemberUploadHttpError(400, "Invalid pending image storage path.");
+  }
+
+  const trimmedMainSha = input.sha256.trim().toLowerCase();
+  const trimmedThumbSha = input.thumbSha256.trim().toLowerCase();
+  if (
+    !SHA256_HEX_PATTERN.test(trimmedMainSha) ||
+    !SHA256_HEX_PATTERN.test(trimmedThumbSha)
+  ) {
+    throw new MemberUploadHttpError(400, "Valid SHA-256 checksums are required.");
+  }
+
+  const adminClient =
+    deps.admin !== undefined
+      ? deps.admin
+      : hasSupabaseServiceRole()
+      ? createSupabaseAdminClient()
+      : null;
+
+  let postUploadCleaned = false;
+  const runRollbackCleanup = async () => {
+    if (postUploadCleaned) return;
+    postUploadCleaned = true;
+    await cleanupFailedPendingObjects({
+      paths: [input.storagePath, input.thumbnailPath],
+      admin: adminClient,
+      userSupabase: deps.userSupabase,
+      removePendingPaths: deps.removePendingPaths,
+    });
+  };
+
+  try {
+    const reader = adminClient ?? deps.userSupabase;
+    const { mainBytes, thumbBytes } = deps.downloadPendingPair
+      ? await deps.downloadPendingPair(input.storagePath, input.thumbnailPath)
+      : await (async () => {
+          const [mainRes, thumbRes] = await Promise.all([
+            reader.storage.from(PENDING_BUCKET).download(input.storagePath),
+            reader.storage.from(PENDING_BUCKET).download(input.thumbnailPath),
+          ]);
+          if (mainRes.error || !mainRes.data || thumbRes.error || !thumbRes.data) {
+            throw new MemberUploadHttpError(
+              400,
+              "Uploaded photograph could not be found in pending storage."
+            );
+          }
+          const [mainArr, thumbArr] = await Promise.all([
+            mainRes.data.arrayBuffer(),
+            thumbRes.data.arrayBuffer(),
+          ]);
+          return {
+            mainBytes: Buffer.from(mainArr),
+            thumbBytes: Buffer.from(thumbArr),
+          };
+        })();
+
+    validateImageSizesAndOrder({
+      postId: input.postId,
+      displayOrder: input.displayOrder,
+      mainBytesLength: mainBytes.length,
+      thumbBytesLength: thumbBytes.length,
+    });
+
+    const detectedMainMime = detectImageMimeFromBytes(mainBytes);
+    const detectedThumbMime = detectImageMimeFromBytes(thumbBytes);
+    if (!detectedMainMime || !detectedThumbMime) {
+      throw new MemberUploadHttpError(
+        400,
+        "File content validation failed. Only authentic WebP, JPEG, or PNG images are allowed."
+      );
+    }
+
+    const clientWidth = parseOptionalDimension(input.width, "width");
+    const clientHeight = parseOptionalDimension(input.height, "height");
+    const parsedMainDims = extractImageDimensions(mainBytes, detectedMainMime);
+    if (
+      parsedMainDims &&
+      (parsedMainDims.width < 1 ||
+        parsedMainDims.height < 1 ||
+        parsedMainDims.width > MAX_IMAGE_DIMENSION ||
+        parsedMainDims.height > MAX_IMAGE_DIMENSION)
+    ) {
+      throw new MemberUploadHttpError(
+        400,
+        `Image dimensions must be between 1 and ${MAX_IMAGE_DIMENSION} pixels.`
+      );
+    }
+
+    const computedMainSha = sha256Hex(mainBytes);
+    const computedThumbSha = sha256Hex(thumbBytes);
+    if (computedMainSha !== trimmedMainSha || computedThumbSha !== trimmedThumbSha) {
+      throw new MemberUploadHttpError(
+        400,
+        "Uploaded photograph failed SHA-256 integrity verification."
+      );
+    }
+
+    const quotaBytes = mainBytes.length;
+    await assertPendingPostQuotaAndDuplicate({
+      userId: input.userId,
+      postId: input.postId,
+      quotaBytes,
+      profileStorageBytesUsed: input.profileStorageBytesUsed,
+      sha256Hash: computedMainSha,
+      userSupabase: deps.userSupabase,
+      adminClient,
+    });
+
+    const verifiedWidth = parsedMainDims?.width ?? clientWidth;
+    const verifiedHeight = parsedMainDims?.height ?? clientHeight;
+    const dbWriter = adminClient ?? deps.userSupabase;
+
+    const { error: insertErr } = await dbWriter.from("post_images").insert({
+      post_id: input.postId,
+      uploader_id: input.userId,
+      storage_bucket: PENDING_BUCKET,
+      storage_path: input.storagePath,
+      thumbnail_path: input.thumbnailPath,
+      mime_type: detectedMainMime,
+      file_size_bytes: quotaBytes,
+      width: verifiedWidth,
+      height: verifiedHeight,
+      sha256_hash: computedMainSha,
+      display_order: input.displayOrder,
+    });
+
+    if (insertErr) {
+      const rawMsg = redactCloudinarySecrets(insertErr.message ?? "unknown");
+      if (/50 mb|quota/i.test(rawMsg)) {
+        throw new MemberUploadHttpError(
+          429,
+          "Your member photo storage quota (50 MB) has been reached. Remove older posts or contact a moderator."
+        );
+      }
+      if (/at most 2/i.test(rawMsg)) {
+        throw new MemberUploadHttpError(
+          400,
+          `A post may contain at most ${MEDIA_QUOTAS.MAX_IMAGES_PER_POST} photographs.`
+        );
+      }
+      throw new MemberUploadHttpError(
+        400,
+        `Failed to record uploaded image: ${rawMsg}`
+      );
+    }
+
+    return {
+      ok: true,
+      path: input.storagePath,
+      thumbnailPath: input.thumbnailPath,
+      fileSizeBytes: quotaBytes,
+      sha256Hash: computedMainSha,
+      mimeType: detectedMainMime,
+      width: verifiedWidth,
+      height: verifiedHeight,
+      usageWarning: null,
+    };
+  } catch (err) {
+    await runRollbackCleanup();
+    if (err instanceof MemberUploadHttpError) {
+      throw err;
+    }
+    const rawMsg = redactCloudinarySecrets(
+      err instanceof Error ? err.message : "Unexpected failure confirming upload."
+    );
+    throw new MemberUploadHttpError(500, `Upload could not be completed: ${rawMsg}`);
+  }
+}
+
 export async function uploadMemberPendingImage(
   input: MemberUploadInput,
   deps: MemberUploadDeps

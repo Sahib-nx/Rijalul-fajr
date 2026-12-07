@@ -37,7 +37,6 @@ import {
   useUserMemberships,
 } from "@/hooks/useSupabaseQueries";
 import {
-  ApiHttpError,
   uploadPendingPostImageApi,
 } from "@/lib/api-client";
 import {
@@ -45,12 +44,20 @@ import {
   POST_CATEGORY_LABELS,
   POST_CATEGORY_OPTIONS,
 } from "@/lib/constants";
+import {
+  formatCreatePostError,
+  resolveUploadPreflightState,
+  submitCreatePostFlow,
+} from "@/lib/create-post-flow";
 import { formatBytes, getErrorMessage } from "@/lib/format";
 import {
   type ProcessedMobileImage,
   processPickedImageForUpload,
 } from "@/lib/media-processor";
-import { createPendingPostDirect } from "@/lib/supabase-data";
+import {
+  createPendingPostDirect,
+  deleteOwnPendingPostDirect,
+} from "@/lib/supabase-data";
 import { createPostSchema } from "@/lib/validations";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
@@ -95,6 +102,11 @@ export default function CreatePostScreen() {
   // Recovery state if post row succeeded but media upload failed partway
   const [failedPostId, setFailedPostId] = useState<string | null>(null);
   const [failedUploadIndex, setFailedUploadIndex] = useState<number>(0);
+  const [uploadedIndices, setUploadedIndices] = useState<number[]>([]);
+  const [uploadRollbackError, setUploadRollbackError] = useState<string | null>(
+    null
+  );
+  const [rollbackFailedNotice, setRollbackFailedNotice] = useState(false);
 
   const primaryChapterId = membershipsQuery.data?.memberships[0]?.chapter_id;
   const selectedChapterId = chapterId || primaryChapterId || "";
@@ -120,7 +132,12 @@ export default function CreatePostScreen() {
     uploadStatusQuery.data?.quotaLimitBytes ??
     MEDIA_QUOTAS.USER_TOTAL_BYTES_QUOTA;
   const quotaPct = Math.min(100, Math.round((quotaUsed / quotaLimit) * 100));
-  const uploadAllowed = uploadStatusQuery.data?.uploadAllowed ?? true;
+  const uploadPreflight = resolveUploadPreflightState({
+    isLoading: uploadStatusQuery.isLoading,
+    isError: uploadStatusQuery.isError,
+    error: uploadStatusQuery.error,
+    data: uploadStatusQuery.data,
+  });
 
   const resetComposer = () => {
     setContent("");
@@ -129,17 +146,22 @@ export default function CreatePostScreen() {
     setImages([]);
     setFailedPostId(null);
     setFailedUploadIndex(0);
+    setUploadedIndices([]);
+    setUploadRollbackError(null);
+    setRollbackFailedNotice(false);
     setErrors({});
   };
 
   const handlePickPhotos = async () => {
     if (failedPostId) return;
-    if (!uploadAllowed) {
+    if (!uploadPreflight.canPickPhotos) {
       showToast(
-        uploadStatusQuery.data?.blockedReason ??
-          "Photo uploads are currently paused.",
-        "error"
+        uploadPreflight.reason ?? "Photo uploads are currently unavailable.",
+        uploadPreflight.status === "checking" ? "info" : "error"
       );
+      if (uploadPreflight.shouldShowRetry && !uploadStatusQuery.isFetching) {
+        void uploadStatusQuery.refetch();
+      }
       return;
     }
 
@@ -199,43 +221,6 @@ export default function CreatePostScreen() {
     }
   };
 
-  const uploadRemainingImages = async (
-    postId: string,
-    startIndex: number
-  ): Promise<boolean> => {
-    for (let i = startIndex; i < images.length; i++) {
-      const item = images[i];
-      setUploadProgress({ current: i + 1, total: images.length });
-      try {
-        await uploadPendingPostImageApi({
-          postId,
-          displayOrder: i,
-          width: item.width,
-          height: item.height,
-          sha256: item.sha256,
-          thumbSha256: item.thumbSha256,
-          mainUri: item.mainUri,
-          thumbUri: item.thumbUri,
-        });
-      } catch (err) {
-        if (__DEV__) {
-          console.warn("[CreatePost] Image upload failed:", err);
-        }
-        setUploadProgress(null);
-        setFailedPostId(postId);
-        setFailedUploadIndex(i);
-        if (err instanceof ApiHttpError) {
-          showToast(err.message, "error");
-        } else {
-          showToast(getErrorMessage(err), "error");
-        }
-        return false;
-      }
-    }
-    setUploadProgress(null);
-    return true;
-  };
-
   const handleSubmit = async () => {
     if (!user || !isActiveMember) return;
     if (submittingRef.current || processingImages) return;
@@ -261,27 +246,73 @@ export default function CreatePostScreen() {
     }
 
     setErrors({});
+    setUploadRollbackError(null);
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      const targetPostId =
-        failedPostId ??
-        (
-          await createPendingPostDirect({
+      const flowResult = await submitCreatePostFlow({
+        images,
+        preflight: uploadPreflight,
+        existingFailedPostId: failedPostId,
+        existingFailedUploadIndex: failedUploadIndex,
+        existingUploadedIndices: uploadedIndices,
+        createPendingPost: () =>
+          createPendingPostDirect({
             authorId: user.id,
             chapterId: parsed.data.chapterId,
             content: parsed.data.content,
             activityCategory: parsed.data.activityCategory,
             containsMinorImagery: parsed.data.containsMinorImagery,
             parentalConsentAttested: parsed.data.parentalConsentAttested,
-          })
-        ).id;
+          }),
+        uploadImage: async (targetPostId, item, index) => {
+          await uploadPendingPostImageApi({
+            postId: targetPostId,
+            displayOrder: index,
+            width: item.width,
+            height: item.height,
+            sha256: item.sha256,
+            thumbSha256: item.thumbSha256,
+            mainUri: item.mainUri,
+            thumbUri: item.thumbUri,
+          });
+        },
+        rollbackEmptyPendingPost: (targetPostId) =>
+          deleteOwnPendingPostDirect(user.id, targetPostId),
+        onUploadProgress: (current, total) => {
+          setUploadProgress({ current, total });
+        },
+      });
 
-      if (images.length > 0) {
-        const ok = await uploadRemainingImages(targetPostId, failedUploadIndex);
-        if (!ok) {
-          return;
+      setUploadProgress(null);
+
+      if (flowResult.outcome === "preflight_blocked") {
+        showToast(flowResult.message, "error");
+        if (uploadPreflight.shouldShowRetry && !uploadStatusQuery.isFetching) {
+          void uploadStatusQuery.refetch();
         }
+        return;
+      }
+
+      if (flowResult.outcome === "upload_failed_rolled_back") {
+        if (__DEV__) {
+          console.warn("[CreatePost] Image upload rolled back:", flowResult.error);
+        }
+        setUploadRollbackError(flowResult.message);
+        showToast(flowResult.message, "error");
+        return;
+      }
+
+      if (flowResult.outcome === "upload_failed_draft_kept") {
+        if (__DEV__) {
+          console.warn("[CreatePost] Image upload failed:", flowResult.error);
+        }
+        setFailedPostId(flowResult.postId);
+        setFailedUploadIndex(flowResult.failedIndex);
+        setUploadedIndices(flowResult.uploadedIndices);
+        setRollbackFailedNotice(flowResult.rollbackFailed);
+        showToast(flowResult.message, "error");
+        return;
       }
 
       await refreshProfile();
@@ -296,7 +327,8 @@ export default function CreatePostScreen() {
       );
       router.push("/(tabs)/profile");
     } catch (err) {
-      showToast(getErrorMessage(err), "error");
+      setUploadProgress(null);
+      showToast(formatCreatePostError(err), "error");
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -307,7 +339,7 @@ export default function CreatePostScreen() {
     if (!user) return;
     await refreshProfile();
     queryClient.invalidateQueries({ queryKey: queryKeys.ownPosts(user.id) });
-    const keptPhotosCount = failedUploadIndex;
+    const keptPhotosCount = uploadedIndices.length;
     resetComposer();
     showToast(
       keptPhotosCount > 0
@@ -319,7 +351,7 @@ export default function CreatePostScreen() {
   };
 
   const handleDiscardDraft = () => {
-    if (!failedPostId) return;
+    if (!failedPostId || !user) return;
     Alert.alert(
       "Discard Saved Draft",
       "Remove this pending post draft and any uploaded photos permanently?",
@@ -330,11 +362,15 @@ export default function CreatePostScreen() {
           style: "destructive",
           onPress: async () => {
             try {
-              await deletePostMutation.mutateAsync(failedPostId);
+              if (uploadedIndices.length === 0) {
+                await deleteOwnPendingPostDirect(user.id, failedPostId);
+              } else {
+                await deletePostMutation.mutateAsync(failedPostId);
+              }
               resetComposer();
               showToast("Draft discarded cleanly.", "info");
             } catch (err) {
-              showToast(getErrorMessage(err), "error");
+              showToast(formatCreatePostError(err), "error");
             }
           },
         },
@@ -390,7 +426,32 @@ export default function CreatePostScreen() {
       <View style={styles.composerBar}>
         <Pressable
           onPress={() => {
-            if (!isLockedForRetry && (content.trim().length > 0 || images.length > 0)) {
+            if (isLockedForRetry) {
+              Alert.alert(
+                "Pending Draft Saved",
+                failedUploadIndex > 0 || uploadedIndices.length > 0
+                  ? `Your reflection is saved in pending review with ${uploadedIndices.length} uploaded photo(s). Keep it or discard it?`
+                  : "Your reflection text is saved in pending review without photos. Keep it or discard it?",
+                [
+                  { text: "Keep Editing", style: "cancel" },
+                  {
+                    text: "Keep Pending Post",
+                    onPress: () => {
+                      void handleContinueSavedPost();
+                    },
+                  },
+                  {
+                    text: "Discard Draft",
+                    style: "destructive",
+                    onPress: () => {
+                      handleDiscardDraft();
+                    },
+                  },
+                ]
+              );
+              return;
+            }
+            if (content.trim().length > 0 || images.length > 0) {
               Alert.alert(
                 "Discard Reflection",
                 "Clear your unsaved reflection and go back?",
@@ -408,7 +469,7 @@ export default function CreatePostScreen() {
               );
               return;
             }
-            if (!isLockedForRetry) resetComposer();
+            resetComposer();
             router.back();
           }}
           hitSlop={8}
@@ -478,27 +539,93 @@ export default function CreatePostScreen() {
             ]}
           />
         </View>
-        {uploadStatusQuery.data?.warningMessage ? (
+        {uploadPreflight.status === "ready" && uploadPreflight.reason ? (
           <Text
             style={[
               styles.warnText,
               { color: colors.warning, fontFamily: FONT_FAMILIES.body },
             ]}
           >
-            {uploadStatusQuery.data.warningMessage}
+            {uploadPreflight.reason}
           </Text>
         ) : null}
-        {!uploadAllowed && uploadStatusQuery.data?.blockedReason ? (
-          <Text
-            style={[
-              styles.warnText,
-              { color: colors.danger, fontFamily: FONT_FAMILIES.body },
-            ]}
-          >
-            {uploadStatusQuery.data.blockedReason}
-          </Text>
+        {uploadPreflight.status !== "ready" ? (
+          <View style={styles.preflightNoticeRow}>
+            <Text
+              style={[
+                styles.warnText,
+                styles.preflightNoticeText,
+                {
+                  color:
+                    uploadPreflight.status === "checking"
+                      ? colors.textMuted
+                      : colors.danger,
+                  fontFamily: FONT_FAMILIES.body,
+                },
+              ]}
+            >
+              {uploadPreflight.reason}
+              {uploadPreflight.status !== "checking"
+                ? " Text-only posts can still be submitted below."
+                : ""}
+            </Text>
+            {uploadPreflight.shouldShowRetry ? (
+              <Button
+                title="Retry Check"
+                size="sm"
+                variant="secondary"
+                loading={uploadStatusQuery.isFetching}
+                onPress={() => void uploadStatusQuery.refetch()}
+              />
+            ) : null}
+          </View>
         ) : null}
       </GlassCard>
+
+      {uploadRollbackError && !failedPostId ? (
+        <GlassCard variant="amber" style={styles.recoveryCard}>
+          <View style={styles.recoveryHead}>
+            <ShieldAlert size={20} color={colors.danger} />
+            <Text
+              style={[
+                styles.recoveryTitle,
+                {
+                  color: colors.onTertiaryContainer,
+                  fontFamily: FONT_FAMILIES.bodyBold,
+                },
+              ]}
+            >
+              Photo upload failed
+            </Text>
+          </View>
+          <Text
+            style={[
+              styles.recoveryBody,
+              { color: colors.textSecondary, fontFamily: FONT_FAMILIES.body },
+            ]}
+          >
+            {uploadRollbackError} Your draft was kept here without leaving an
+            incomplete post in the moderation queue.
+          </Text>
+          <View style={styles.recoveryActions}>
+            <Button
+              title="Retry with Photos"
+              onPress={handleSubmit}
+              loading={submitting}
+              size="sm"
+            />
+            <Button
+              title="Remove Photos"
+              onPress={() => {
+                setImages([]);
+                setUploadRollbackError(null);
+              }}
+              variant="secondary"
+              size="sm"
+            />
+          </View>
+        </GlassCard>
+      ) : null}
 
       {failedPostId ? (
         <GlassCard variant="amber" style={styles.recoveryCard}>
@@ -522,9 +649,12 @@ export default function CreatePostScreen() {
               { color: colors.textSecondary, fontFamily: FONT_FAMILIES.body },
             ]}
           >
-            Your reflection text was saved as pending, but image{" "}
-            {failedUploadIndex + 1} could not finish uploading. Retry uploading,
-            keep it as saved, or discard the draft.
+            {rollbackFailedNotice
+              ? "Photo upload failed and the temporary draft could not be automatically removed. "
+              : "Your reflection text was saved in pending review, "}
+            {rollbackFailedNotice
+              ? "Retry uploading, continue text-only, or discard the draft."
+              : `but image ${failedUploadIndex + 1} could not finish uploading. Retry uploading, keep it as saved, or discard the draft.`}
           </Text>
           <View style={styles.recoveryActions}>
             <Button
@@ -535,8 +665,8 @@ export default function CreatePostScreen() {
             />
             <Button
               title={
-                failedUploadIndex > 0
-                  ? `Keep Post (${failedUploadIndex} Photo)`
+                uploadedIndices.length > 0
+                  ? `Keep Post (${uploadedIndices.length} Photo)`
                   : "Continue Text-Only"
               }
               onPress={handleContinueSavedPost}
@@ -604,7 +734,7 @@ export default function CreatePostScreen() {
           <View style={styles.previewStack}>
             {images.map((img, idx) => {
               const alreadyUploaded =
-                isLockedForRetry && idx < failedUploadIndex;
+                isLockedForRetry && uploadedIndices.includes(idx);
               return (
                 <View
                   key={img.id}
@@ -784,7 +914,7 @@ export default function CreatePostScreen() {
             <Pressable
               onPress={() => void handlePickPhotos()}
               disabled={
-                !uploadAllowed ||
+                !uploadPreflight.canPickPhotos ||
                 processingImages ||
                 images.length >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST ||
                 isLockedForRetry
@@ -795,7 +925,7 @@ export default function CreatePostScreen() {
                 {
                   backgroundColor: colors.accentSoft,
                   opacity:
-                    !uploadAllowed ||
+                    !uploadPreflight.canPickPhotos ||
                     images.length >= MEDIA_QUOTAS.MAX_IMAGES_PER_POST ||
                     isLockedForRetry
                       ? 0.5
@@ -908,6 +1038,15 @@ const styles = StyleSheet.create({
   warnText: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  preflightNoticeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  preflightNoticeText: {
+    flex: 1,
   },
   recoveryCard: {
     gap: SPACING.sm,

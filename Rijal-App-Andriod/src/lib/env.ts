@@ -13,10 +13,15 @@ export function isLocalOrInsecureApiUrl(url: string): boolean {
     const host = parsed.hostname.toLowerCase();
     return (
       host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "0.0.0.0" ||
       host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1" ||
+      host.startsWith("127.") ||
       host === "10.0.2.2" ||
       host.endsWith(".local") ||
-      /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+      /^(192\.168\.|10\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
     );
   } catch {
     return true;

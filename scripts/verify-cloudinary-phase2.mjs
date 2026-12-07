@@ -412,8 +412,24 @@ async function runPartA() {
     expectedFolder: "rijal-al-fajr/events",
     timestamp: 1796096000,
   });
+  assert.equal(signedUpload.params.public_id, "rijal-al-fajr/events/cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+  assert.equal(signedUpload.params.asset_folder, "rijal-al-fajr/events");
+  assert.equal("folder" in signedUpload.params, false);
   assert.equal(signedUpload.params.overwrite, "false");
   assert.equal(signedUpload.params.type, "upload");
+  const expectedUploadSig = cloudinary.v2.utils.api_sign_request(
+    {
+      asset_folder: "rijal-al-fajr/events",
+      context: signedUpload.params.context,
+      overwrite: "false",
+      public_id: "rijal-al-fajr/events/cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      timestamp: 1796096000,
+      transformation: signedUpload.params.transformation,
+      type: "upload",
+    },
+    TEST_SECRET
+  );
+  assert.equal(signedUpload.signature, expectedUploadSig);
   assert.ok(!JSON.stringify(signedUpload).includes(TEST_SECRET));
 
   const validSig = cloudinary.v2.utils.api_sign_request(
@@ -698,6 +714,7 @@ async function runPartA() {
                 }),
               }),
             },
+            now: () => now,
             getCloudName: () => TEST_CLOUD,
           },
         }
@@ -709,6 +726,7 @@ async function runPartA() {
   let mockSession = null;
   const routeMocks = {
     ...defaultMocks,
+    "@/lib/supabase/server": { createSupabaseServerClient: async () => ({}) },
     "@/lib/auth/session": {
       getSessionContext: async () => mockSession,
     },

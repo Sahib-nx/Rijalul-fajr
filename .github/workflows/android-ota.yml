@@ -90,6 +90,15 @@ jobs:
           FINGERPRINT=$(node -e "const fp = require('@expo/fingerprint'); fp.createFingerprintAsync('.').then(r => console.log(r.hash))")
           echo "Computed Android runtime fingerprint: $FINGERPRINT"
 
+      - name: Verify no local .env files exist and validate configured production API URL
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || '' }}
+        run: |
+          node scripts/validate-production-api-url.mjs --ensure-no-local-env
+          if [ -n "$EXPO_PUBLIC_API_BASE_URL" ]; then
+            node scripts/validate-production-api-url.mjs --check-env
+          fi
+
       - name: Verify Metro/Hermes Android bundle export
         env:
           EXPO_NO_TELEMETRY: "1"
@@ -205,6 +214,19 @@ jobs:
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Ensure no local .env files can leak into production OTA bundle
+        run: node scripts/validate-production-api-url.mjs --ensure-no-local-env
+
+      - name: Validate EAS production EXPO_PUBLIC_API_BASE_URL (reject localhost/LAN/HTTP)
+        env:
+          EXPO_NO_TELEMETRY: "1"
+          GH_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || '' }}
+        run: |
+          if [ -n "$GH_API_BASE_URL" ]; then
+            EXPO_PUBLIC_API_BASE_URL="$GH_API_BASE_URL" node scripts/validate-production-api-url.mjs --check-env
+          fi
+          npx --yes eas-cli env:exec production "node scripts/validate-production-api-url.mjs --check-env" --non-interactive
 
       - name: Publish OTA update to production channel
         env:

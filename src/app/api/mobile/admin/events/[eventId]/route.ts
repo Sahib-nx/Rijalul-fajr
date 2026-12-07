@@ -6,6 +6,8 @@ import {
   toggleEventStatusAdminService,
 } from "@/lib/admin/curated-admin-services";
 
+export const maxDuration = 60;
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

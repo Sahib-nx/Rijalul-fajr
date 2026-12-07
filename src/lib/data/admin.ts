@@ -131,7 +131,11 @@ export async function getAdminOverviewMetrics(
     const nowIso = new Date().toISOString();
     const [
       membersCount,
-      chaptersStatusRows,
+      totalChaptersCount,
+      activeChaptersCount,
+      pendingMasjidsCount,
+      rejectedMasjidsCount,
+      suspendedMasjidsCount,
       membershipsCount,
       pendingPostsCount,
       upcomingEventsCount,
@@ -140,7 +144,23 @@ export async function getAdminOverviewMetrics(
       storageRpc,
     ] = await Promise.all([
       supabase.from("profiles").select("id", { count: "exact", head: true }),
-      supabase.from("chapters").select("status"),
+      supabase.from("chapters").select("id", { count: "exact", head: true }),
+      supabase
+        .from("chapters")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "active"),
+      supabase
+        .from("chapters")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "pending"),
+      supabase
+        .from("chapters")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "rejected"),
+      supabase
+        .from("chapters")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["suspended", "inactive"]),
       supabase
         .from("chapter_members")
         .select("id", { count: "exact", head: true }),
@@ -164,14 +184,11 @@ export async function getAdminOverviewMetrics(
       supabase.rpc("get_total_media_storage_bytes"),
     ]);
 
-    const chapterList = chaptersStatusRows.data ?? [];
-    const totalChapters = chapterList.length;
-    const activeChapters = chapterList.filter((c) => c.status === "active").length;
-    const pendingMasjids = chapterList.filter((c) => c.status === "pending").length;
-    const rejectedMasjids = chapterList.filter((c) => c.status === "rejected").length;
-    const suspendedMasjids = chapterList.filter(
-      (c) => c.status === "suspended" || c.status === "inactive"
-    ).length;
+    const totalChapters = totalChaptersCount.count ?? 0;
+    const activeChapters = activeChaptersCount.count ?? 0;
+    const pendingMasjids = pendingMasjidsCount.count ?? 0;
+    const rejectedMasjids = rejectedMasjidsCount.count ?? 0;
+    const suspendedMasjids = suspendedMasjidsCount.count ?? 0;
 
     let storageBytesUsed =
       typeof storageRpc.data === "number" || typeof storageRpc.data === "string"
@@ -195,7 +212,7 @@ export async function getAdminOverviewMetrics(
 
     const primaryError =
       membersCount.error ??
-      chaptersStatusRows.error ??
+      totalChaptersCount.error ??
       pendingPostsCount.error ??
       upcomingEventsCount.error ??
       pendingJoinCount.error ??

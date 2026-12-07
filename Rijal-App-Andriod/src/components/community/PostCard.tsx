@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useState } from "react";
+import React, { memo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
@@ -25,7 +25,7 @@ import {
   REACTION_OPTIONS,
 } from "@/lib/constants";
 import { formatRelativeTime, getErrorMessage } from "@/lib/format";
-import { loadLocalReactionChoices } from "@/lib/supabase-data";
+import { getCachedLocalReactionChoice } from "@/lib/supabase-data";
 import { useAuth } from "@/providers/AuthProvider";
 import { useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/providers/ToastProvider";
@@ -53,23 +53,16 @@ export const PostCard = memo(function PostCard({
   const [reportOpen, setReportOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [localChoice, setLocalChoice] = useState<ReactionType | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    loadLocalReactionChoices()
-      .then((map) => {
-        if (!active) return;
-        setLocalChoice(map[post.id] ?? null);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [post.id, post.viewer_has_reacted]);
+  const [localChoiceOverride, setLocalChoiceOverride] = useState<
+    ReactionType | null | undefined
+  >(undefined);
 
   const effectiveViewerReaction: ReactionType | null = post.viewer_has_reacted
-    ? post.viewer_reaction ?? localChoice ?? "heart"
+    ? post.viewer_reaction ??
+      (localChoiceOverride !== undefined
+        ? localChoiceOverride
+        : getCachedLocalReactionChoice(post.id)) ??
+      "heart"
     : null;
 
   const activeReactionMeta = effectiveViewerReaction
@@ -109,7 +102,7 @@ export const PostCard = memo(function PostCard({
         viewerReaction: effectiveViewerReaction,
         currentlyReacted: Boolean(post.viewer_has_reacted),
       });
-      setLocalChoice(res.reacted ? res.reactionType : null);
+      setLocalChoiceOverride(res.reacted ? res.reactionType : null);
     } catch (err) {
       showToast(getErrorMessage(err), "error");
     }

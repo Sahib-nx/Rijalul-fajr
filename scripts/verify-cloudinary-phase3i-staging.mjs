@@ -914,14 +914,10 @@ async function runStagingE2E(stagingEnv, args) {
       const fd = new FormData();
       fd.set("file", new File([webp], fileLabel, { type: "image/webp" }));
       fd.set("api_key", signBody.signedUpload.apiKey);
-      fd.set("timestamp", String(signBody.signedUpload.timestamp));
       fd.set("signature", signBody.signedUpload.signature);
-      fd.set("public_id", p.public_id);
-      fd.set("folder", p.folder);
-      fd.set("type", p.type);
-      fd.set("overwrite", p.overwrite);
-      fd.set("transformation", p.transformation);
-      fd.set("context", p.context);
+      for (const [k, v] of Object.entries(p)) {
+        fd.set(k, String(v));
+      }
 
       const directRes = await fetch(signBody.signedUpload.uploadUrl, { method: "POST", body: fd });
       const directJson = await directRes.json();

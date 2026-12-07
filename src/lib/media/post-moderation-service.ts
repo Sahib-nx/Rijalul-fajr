@@ -688,102 +688,124 @@ export async function moderatePostWithMedia(
     const staged: StagedPromotion[] = [];
 
     try {
-      // Acquire durable promotion leases for EVERY pending image before touching Cloudinary
-      for (const img of pendingImages) {
-        const expectedPublicId = `${CLOUDINARY_GALLERY_FOLDER}/${params.postId}_${img.id}`;
-        const { data: resvRaw, error: resvErr } = await adminClient.rpc(
-          "acquire_media_promotion_reservation",
-          {
-            p_cloudinary_public_id: expectedPublicId,
-            p_post_id: params.postId,
-            p_image_id: img.id,
-            p_moderator_id: params.moderatorId,
-            p_ttl_seconds: 300,
-          }
-        );
-
-        if (resvErr) {
-          throw new Error(
-            `Failed acquiring promotion reservation: ${redactCloudinarySecrets(resvErr.message)}`
+      // Acquire durable promotion leases concurrently for EVERY pending image before touching Cloudinary
+      const reservationChecks = await Promise.all(
+        pendingImages.map(async (img) => {
+          const expectedPublicId = `${CLOUDINARY_GALLERY_FOLDER}/${params.postId}_${img.id}`;
+          const { data: resvRaw, error: resvErr } = await adminClient.rpc(
+            "acquire_media_promotion_reservation",
+            {
+              p_cloudinary_public_id: expectedPublicId,
+              p_post_id: params.postId,
+              p_image_id: img.id,
+              p_moderator_id: params.moderatorId,
+              p_ttl_seconds: 300,
+            }
           );
-        }
 
-        const resvFirst = Array.isArray(resvRaw) ? resvRaw[0] : resvRaw;
-        const unwrappedResv =
-          resvFirst &&
-          typeof resvFirst === "object" &&
-          "acquire_media_promotion_reservation" in resvFirst
-            ? (resvFirst as Record<string, unknown>).acquire_media_promotion_reservation
-            : resvFirst;
-        const resvObj = unwrappedResv as {
-          acquired?: boolean;
-          reservation_token?: string;
-          generation?: number;
-        } | null;
+          if (resvErr) {
+            throw new Error(
+              `Failed acquiring promotion reservation: ${redactCloudinarySecrets(resvErr.message)}`
+            );
+          }
 
-        if (!resvObj?.acquired || !resvObj.reservation_token) {
+          const resvFirst = Array.isArray(resvRaw) ? resvRaw[0] : resvRaw;
+          const unwrappedResv =
+            resvFirst &&
+            typeof resvFirst === "object" &&
+            "acquire_media_promotion_reservation" in resvFirst
+              ? (resvFirst as Record<string, unknown>).acquire_media_promotion_reservation
+              : resvFirst;
+          const resvObj = unwrappedResv as {
+            acquired?: boolean;
+            reservation_token?: string;
+            generation?: number;
+          } | null;
+
+          return {
+            img,
+            expectedPublicId,
+            resvObj,
+          };
+        })
+      );
+
+      for (const item of reservationChecks) {
+        if (!item.resvObj?.acquired || !item.resvObj.reservation_token) {
           return {
             error:
               "Another approval attempt currently holds a promotion lock for this post. Please wait briefly and retry.",
           };
         }
-
         acquiredReservations.push({
-          imageId: img.id,
-          publicId: expectedPublicId,
-          reservationToken: resvObj.reservation_token,
-          generation: Number(resvObj.generation) || 1,
+          imageId: item.img.id,
+          publicId: item.expectedPublicId,
+          reservationToken: item.resvObj.reservation_token,
+          generation: Number(item.resvObj.generation) || 1,
         });
       }
 
       try {
-        for (const img of pendingImages) {
-          if (!img.storage_path || !img.thumbnail_path || !img.sha256_hash) {
-            throw new Error(
-              `Pending image ${img.id} is missing storage path or SHA-256 metadata.`
-            );
-          }
-
-          const resv = acquiredReservations.find((r) => r.imageId === img.id);
-
-          const promoted = await preparePostImageCloudinaryPromotion(
-            {
-              id: img.id,
-              post_id: img.post_id,
-              uploader_id: img.uploader_id,
-              storage_bucket: img.storage_bucket,
-              storage_path: img.storage_path,
-              thumbnail_path: img.thumbnail_path,
-              sha256_hash: img.sha256_hash,
-            },
-            {
-              ...(deps.promotionDeps ?? {}),
-              isConfigured: deps.isCloudinaryConfigured,
-              usageDeps:
-                deps.promotionDeps?.usageDeps ?? {
-                  admin: adminClient,
-                  now: () => now,
-                },
+        const promoResults = await Promise.allSettled(
+          pendingImages.map(async (img) => {
+            if (!img.storage_path || !img.thumbnail_path || !img.sha256_hash) {
+              throw new Error(
+                `Pending image ${img.id} is missing storage path or SHA-256 metadata.`
+              );
             }
-          );
 
-          staged.push({
-            imageId: promoted.imageId,
-            cloudinaryPublicId: promoted.cloudinaryPublicId,
-            cloudinaryDeliveryType: "authenticated",
-            cloudinaryVersion: promoted.cloudinaryVersion,
-            cloudinaryFormat: promoted.cloudinaryFormat,
-            cloudinaryMasterBytes: promoted.cloudinaryMasterBytes,
-            cloudinaryDerivedBytes: promoted.cloudinaryDerivedBytes,
-            cloudinaryEagerTransform: promoted.cloudinaryEagerTransform,
-            width: promoted.width,
-            height: promoted.height,
-            reusedExisting: promoted.reusedExisting,
-            reservationGeneration: resv?.generation ?? null,
-            sha256Hash: img.sha256_hash || sha256Hex(Buffer.alloc(0)),
-            pendingStoragePath: img.storage_path,
-            pendingThumbnailPath: img.thumbnail_path,
-          });
+            const resv = acquiredReservations.find((r) => r.imageId === img.id);
+            const promoted = await preparePostImageCloudinaryPromotion(
+              {
+                id: img.id,
+                post_id: img.post_id,
+                uploader_id: img.uploader_id,
+                storage_bucket: img.storage_bucket,
+                storage_path: img.storage_path,
+                thumbnail_path: img.thumbnail_path,
+                sha256_hash: img.sha256_hash,
+              },
+              {
+                ...(deps.promotionDeps ?? {}),
+                isConfigured: deps.isCloudinaryConfigured,
+                usageDeps:
+                  deps.promotionDeps?.usageDeps ?? {
+                    admin: adminClient,
+                    now: () => now,
+                  },
+              }
+            );
+
+            return {
+              imageId: promoted.imageId,
+              cloudinaryPublicId: promoted.cloudinaryPublicId,
+              cloudinaryDeliveryType: "authenticated" as const,
+              cloudinaryVersion: promoted.cloudinaryVersion,
+              cloudinaryFormat: promoted.cloudinaryFormat,
+              cloudinaryMasterBytes: promoted.cloudinaryMasterBytes,
+              cloudinaryDerivedBytes: promoted.cloudinaryDerivedBytes,
+              cloudinaryEagerTransform: promoted.cloudinaryEagerTransform,
+              width: promoted.width,
+              height: promoted.height,
+              reusedExisting: promoted.reusedExisting,
+              reservationGeneration: resv?.generation ?? null,
+              sha256Hash: img.sha256_hash || sha256Hex(Buffer.alloc(0)),
+              pendingStoragePath: img.storage_path,
+              pendingThumbnailPath: img.thumbnail_path,
+            };
+          })
+        );
+
+        let firstPromoFailure: unknown = null;
+        for (const outcome of promoResults) {
+          if (outcome.status === "fulfilled") {
+            staged.push(outcome.value);
+          } else if (firstPromoFailure === null) {
+            firstPromoFailure = outcome.reason;
+          }
+        }
+        if (firstPromoFailure !== null) {
+          throw firstPromoFailure;
         }
       } catch (promoErr) {
         const promoMsg = redactCloudinarySecrets(

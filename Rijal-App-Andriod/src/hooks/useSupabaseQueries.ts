@@ -106,8 +106,12 @@ export const queryKeys = {
     ["unread-notifications", userId ?? "anon"] as const,
   mediaUploadStatus: (userId?: string) =>
     ["media-upload-status", userId ?? "anon"] as const,
-  communityFeed: (tab: FeedFilter, chapterSlug?: string, category?: string) =>
-    ["community-feed", tab, chapterSlug ?? "", category ?? ""] as const,
+  communityFeed: (
+    tab: FeedFilter,
+    chapterSlug?: string,
+    category?: string,
+    q?: string
+  ) => ["community-feed", tab, chapterSlug ?? "", category ?? "", q ?? ""] as const,
   postDetail: (postId: string) => ["post-detail", postId] as const,
   postComments: (postId: string) => ["post-comments", postId] as const,
   gallery: (chapterSlug?: string, category?: string, dateRange?: string) =>
@@ -242,12 +246,14 @@ export function useCommunityFeed(params: {
   tab: FeedFilter;
   chapterSlug?: string;
   category?: string;
+  q?: string;
 }) {
   return useInfiniteQuery({
     queryKey: queryKeys.communityFeed(
       params.tab,
       params.chapterSlug,
-      params.category
+      params.category,
+      params.q
     ),
     initialPageParam: 1,
     queryFn: ({ pageParam }) =>
@@ -255,6 +261,7 @@ export function useCommunityFeed(params: {
         tab: params.tab,
         chapterSlug: params.chapterSlug,
         category: params.category,
+        q: params.q,
         page: pageParam,
       }),
     getNextPageParam: (lastPage, allPages) =>
@@ -1178,6 +1185,7 @@ export function useUpsertResourceMutation() {
     mutationFn: upsertResourceAdminApi,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.adminResources() });
+      qc.invalidateQueries({ queryKey: ["admin-overview"] });
       qc.invalidateQueries({ queryKey: ["resources"] });
     },
   });
@@ -1189,6 +1197,7 @@ export function useToggleResourcePublishMutation() {
     mutationFn: toggleResourcePublishAdminApi,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.adminResources() });
+      qc.invalidateQueries({ queryKey: ["admin-overview"] });
       qc.invalidateQueries({ queryKey: ["resources"] });
     },
   });
@@ -1200,6 +1209,7 @@ export function useDeleteResourceMutation() {
     mutationFn: deleteResourceAdminApi,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.adminResources() });
+      qc.invalidateQueries({ queryKey: ["admin-overview"] });
       qc.invalidateQueries({ queryKey: ["resources"] });
     },
   });

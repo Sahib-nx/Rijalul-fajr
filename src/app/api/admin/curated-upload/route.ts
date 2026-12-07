@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { requireActiveMemberFromRequest } from "@/lib/auth/request-auth";
 import { detectImageMimeFromBytes } from "@/lib/media/media-service";
 
+export const maxDuration = 60;
+
 const MAX_CURATED_BYTES = 10 * 1024 * 1024; // 10 MB (matches curated-assets bucket)
 const PDF_PATH_PREFIX = "resource_document/";
 

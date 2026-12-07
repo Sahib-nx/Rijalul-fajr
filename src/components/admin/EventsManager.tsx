@@ -226,15 +226,7 @@ export function EventsManager({
           apiKey: string;
           signature: string;
           uploadUrl: string;
-          params: {
-            public_id: string;
-            folder: string;
-            type: "upload";
-            overwrite: "false";
-            transformation: string;
-            context: string;
-            timestamp: number;
-          };
+          params: Record<string, string | number>;
         };
         error?: string;
       };
@@ -254,13 +246,9 @@ export function EventsManager({
       cloudFd.append("file", optimizedCover);
       cloudFd.append("api_key", signedUpload.apiKey);
       cloudFd.append("signature", signedUpload.signature);
-      cloudFd.append("public_id", signedUpload.params.public_id);
-      cloudFd.append("folder", signedUpload.params.folder);
-      cloudFd.append("type", signedUpload.params.type);
-      cloudFd.append("overwrite", signedUpload.params.overwrite);
-      cloudFd.append("transformation", signedUpload.params.transformation);
-      cloudFd.append("context", signedUpload.params.context);
-      cloudFd.append("timestamp", String(signedUpload.params.timestamp));
+      for (const [key, value] of Object.entries(signedUpload.params)) {
+        cloudFd.append(key, String(value));
+      }
 
       const cloudRes = await fetch(signedUpload.uploadUrl, {
         method: "POST",

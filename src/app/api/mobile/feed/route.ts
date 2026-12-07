@@ -32,6 +32,7 @@ export async function GET(request: Request) {
       : "for-you";
     const chapterSlug = searchParams.get("chapterSlug")?.trim() || undefined;
     const category = searchParams.get("category")?.trim() || undefined;
+    const searchQuery = searchParams.get("q")?.trim().slice(0, 80) || undefined;
     const page = Math.max(1, Number(searchParams.get("page") ?? 1) || 1);
 
     const supabase =
@@ -126,6 +127,7 @@ export async function GET(request: Request) {
       viewerDistrict,
       chapters,
       category,
+      searchQuery,
       page,
       includeReactionBreakdown: true,
     });

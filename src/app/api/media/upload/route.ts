@@ -4,9 +4,13 @@ import { redactCloudinarySecrets } from "@/lib/media/cloudinary-client";
 import { MEDIA_QUOTAS } from "@/lib/media/media-service";
 import {
   assertCanUploadMemberMedia,
+  confirmSignedPendingPostImageUpload,
   MemberUploadHttpError,
+  prepareSignedPendingPostImageUpload,
   uploadMemberPendingImage,
 } from "@/lib/media/member-upload-service";
+
+export const maxDuration = 60;
 
 function parseOptionalIntValue(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
@@ -73,6 +77,69 @@ export async function POST(request: Request) {
           { error: "Invalid JSON upload payload." },
           { status: 400 }
         );
+      }
+
+      if (jsonBody.action === "sign") {
+        const signed = await prepareSignedPendingPostImageUpload(
+          {
+            userId: context.userId,
+            role: context.profile.role,
+            accountStatus: context.profile.status,
+            profileStorageBytesUsed: context.profile.storage_bytes_used,
+            postId: typeof jsonBody.postId === "string" ? jsonBody.postId : "",
+            displayOrder: Number(jsonBody.displayOrder ?? 0),
+            mainSizeBytes: Number(jsonBody.mainSizeBytes ?? 0),
+            thumbSizeBytes: Number(jsonBody.thumbSizeBytes ?? 0),
+            declaredMainMime:
+              typeof jsonBody.mainMime === "string" ? jsonBody.mainMime : null,
+            declaredThumbMime:
+              typeof jsonBody.thumbMime === "string" ? jsonBody.thumbMime : null,
+            sha256: typeof jsonBody.sha256 === "string" ? jsonBody.sha256 : "",
+            thumbSha256:
+              typeof jsonBody.thumbSha256 === "string" ? jsonBody.thumbSha256 : "",
+          },
+          { userSupabase: supabase }
+        );
+
+        return NextResponse.json({
+          ok: true,
+          ...signed,
+        });
+      }
+
+      if (jsonBody.action === "confirm") {
+        const confirmed = await confirmSignedPendingPostImageUpload(
+          {
+            userId: context.userId,
+            role: context.profile.role,
+            accountStatus: context.profile.status,
+            profileStorageBytesUsed: context.profile.storage_bytes_used,
+            postId: typeof jsonBody.postId === "string" ? jsonBody.postId : "",
+            displayOrder: Number(jsonBody.displayOrder ?? 0),
+            width: parseOptionalIntValue(jsonBody.width),
+            height: parseOptionalIntValue(jsonBody.height),
+            storagePath:
+              typeof jsonBody.storagePath === "string"
+                ? jsonBody.storagePath.trim()
+                : "",
+            thumbnailPath:
+              typeof jsonBody.thumbnailPath === "string"
+                ? jsonBody.thumbnailPath.trim()
+                : "",
+            sha256: typeof jsonBody.sha256 === "string" ? jsonBody.sha256 : "",
+            thumbSha256:
+              typeof jsonBody.thumbSha256 === "string" ? jsonBody.thumbSha256 : "",
+          },
+          { userSupabase: supabase }
+        );
+
+        return NextResponse.json({
+          ok: true,
+          path: confirmed.path,
+          fileSizeBytes: confirmed.fileSizeBytes,
+          sha256Hash: confirmed.sha256Hash,
+          usageWarning: confirmed.usageWarning,
+        });
       }
 
       postId = typeof jsonBody.postId === "string" ? jsonBody.postId : "";

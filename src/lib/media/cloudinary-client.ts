@@ -120,7 +120,7 @@ export interface SignedUploadPayload {
   uploadUrl: string;
   params: {
     public_id: string;
-    folder: string;
+    asset_folder: string;
     type: "upload";
     overwrite: "false";
     transformation: string;
@@ -131,6 +131,11 @@ export interface SignedUploadPayload {
 
 /**
  * Generates server-signed direct upload parameters using Cloudinary's official SDK.
+ * Verified on the target Cloudinary account (`folder_mode: "dynamic"`): sending `folder`
+ * alongside a path-prefixed `public_id` caused Cloudinary Upload API to double-prefix
+ * `public_id` (`rijal-al-fajr/events/rijal-al-fajr/events/<uuid>`). Use `asset_folder`
+ * instead so the Media Library folder matches `expectedFolder` while `public_id` remains
+ * identical to `expectedPublicId`.
  * Never returns CLOUDINARY_API_SECRET.
  */
 export function signCuratedEventCoverUpload(params: {
@@ -145,8 +150,8 @@ export function signCuratedEventCoverUpload(params: {
   const context = `intent_id=${params.intentId}|uploader_id=${params.uploaderId}`;
 
   const signable = {
+    asset_folder: params.expectedFolder,
     context,
-    folder: params.expectedFolder,
     overwrite: "false",
     public_id: params.expectedPublicId,
     timestamp,
@@ -164,7 +169,7 @@ export function signCuratedEventCoverUpload(params: {
     uploadUrl: `https://api.cloudinary.com/v1_1/${config.cloudName}/image/upload`,
     params: {
       public_id: params.expectedPublicId,
-      folder: params.expectedFolder,
+      asset_folder: params.expectedFolder,
       type: "upload",
       overwrite: "false",
       transformation: CLOUDINARY_EVENT_INCOMING_TRANSFORM,

@@ -73,6 +73,7 @@ export function LightboxModal({
         <View style={styles.imageStage}>
           <Image
             source={{ uri: current.uri }}
+            cachePolicy="memory-disk"
             style={{
               width: width - SPACING.lg * 2,
               height: height * 0.68,

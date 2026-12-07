@@ -375,6 +375,22 @@ export async function createPendingPostDirect(input: {
   return { id: data.id as string };
 }
 
+export async function deleteOwnPendingPostDirect(
+  userId: string,
+  postId: string
+): Promise<void> {
+  const { error } = await supabase
+    .from("posts")
+    .delete()
+    .eq("id", postId)
+    .eq("author_id", userId)
+    .eq("status", "pending");
+
+  if (error) {
+    throw new Error(`Unable to remove pending post draft: ${error.message}`);
+  }
+}
+
 export async function editOwnPendingPostDirect(
   userId: string,
   postId: string,
@@ -395,6 +411,12 @@ export async function editOwnPendingPostDirect(
 const LOCAL_REACTIONS_KEY = "rijal_local_reaction_choices_v1";
 let localReactionCache: Record<string, ReactionType> | null = null;
 let localReactionPromise: Promise<Record<string, ReactionType>> | null = null;
+
+export function getCachedLocalReactionChoice(
+  postId: string
+): ReactionType | null {
+  return localReactionCache?.[postId] ?? null;
+}
 
 export async function loadLocalReactionChoices(): Promise<
   Record<string, ReactionType>

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { requireActiveMemberFromRequest } from "@/lib/auth/request-auth";
 import { moderatePostAdminService } from "@/lib/admin/admin-mutations";
 
+export const maxDuration = 60;
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
